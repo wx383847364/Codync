@@ -197,6 +197,13 @@ public extension HostClient {
         return res.bot
     }
 
+    /// 通过来源 ID 创建副本，返回 Host 已保存的新机器人。
+    func duplicateBot(_ botId: String) async throws -> Bot {
+        struct Response: Decodable { var bot: Bot }
+        let reply: Response = try await call("duplicateBot", ["botId": botId])
+        return reply.bot
+    }
+
     /// 从指定群创建独立会话群，返回 Host 分配的新群。
     func createGroupSession(_ botId: String, members: [String]? = nil, groupLeaderId: String? = nil) async throws -> Bot {
         struct Res: Decodable { var bot: Bot }

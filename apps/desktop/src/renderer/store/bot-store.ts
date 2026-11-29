@@ -273,6 +273,17 @@ export class BotStore extends BotSending {
     this.perform((c) => c.call('deleteBot', { botId: bot.id }), true)
   }
 
+  /** 从来源机器人的 Host 创建副本，成功后打开空白聊天。 */
+  duplicateBot(botId: string) {
+    // 创建请求不自动重放，避免断线时重复创建。
+    return this.perform(async (client) => {
+      const { bot } = await client.call<{ bot: Bot }>('duplicateBot', { botId })
+      this.selection = this.putHostBot(normalizeBot(bot)).id
+      this.onRosterChanged?.()
+      this.changed()
+    })
+  }
+
   /** 创建或打开匹配名单与负责人的群聊，再选中新聊天。 */
   async createGroup(name: string, description: string, members: string[], groupLeaderId?: string) {
     const draft: GroupDraft = { kind: 'group', name, description, members, groupLeaderId }

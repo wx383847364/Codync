@@ -308,7 +308,11 @@ private fun LazyListScope.botLines(state: AppState, store: AppStore, roster: Com
             Column(Modifier.padding(start = 28.dp)) {
                 val members = state.bots.associateBy { it.id }
                 for (member in bot.members.mapNotNull(members::get).filter { !it.hidden && !it.deleted }) {
-                    Row(Modifier.clickable { store.openBot(member.id) }, verticalAlignment = Alignment.CenterVertically) {
+                    val duplicate = duplicateAction(member, state, store)
+                    // 旧 Host 仍只支持点按打开成员聊天。
+                    val actionsModifier = if (duplicate == null) Modifier.clickable { store.openBot(member.id) }
+                    else Modifier.contextActions(onClick = { store.openBot(member.id) }) { listOf(duplicate) }
+                    Row(actionsModifier, verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) { BotRow(member, state) }
                         if (member.id == (bot.stage?.leaderId ?: bot.groupLeaderId)) Text(tr("Lead"), style = Type.footnote, color = Palette.secondary)
                     }
@@ -383,6 +387,13 @@ internal fun moved(roster: List<Bot>, id: String, offset: Int): List<String>? {
 
 private fun Bot.movesWith(other: Bot) = band == other.band && (pinned || section == other.section)
 
+/** 根据来源电脑的能力为单个机器人提供复制操作。 */
+private fun duplicateAction(bot: Bot, state: AppState, store: AppStore): MenuItem? {
+    if (bot.kind == "group" || !state.supportsBotDuplication) return null
+    // 发送来源 ID，由 Host 保存副本配置。
+    return MenuItem("Duplicate bot", icon = "square.on.square") { store.duplicateBot(bot.id) }
+}
+
 /** 显示群所属电脑支持的操作；新群创建成功后由 Store 打开。 */
 @Composable private fun BotRowItem(bot: Bot, state: AppState, store: AppStore, drag: ContextDrag?, sections: List<String>, grouped: Boolean,
     agent: AgentMark?, edit: () -> Unit, delete: () -> Unit, newSection: () -> Unit, createSession: () -> Unit, createStage: () -> Unit,
@@ -397,6 +408,7 @@ private fun Bot.movesWith(other: Bot) = band == other.band && (pinned || section
             if (state.supportsSections) sectionMenu(bot, sections, { store.setSection(bot.id, it) }, newSection) else null,
             if (bot.kind == "group") MenuItem("Edit group", icon = "person.2", action = edit)
             else MenuItem("Edit profile", icon = "pencil", action = edit),
+            duplicateAction(bot, state, store),
             if (bot.kind == "group" && state.supportsGroupSessions) {
                 MenuItem("Create new group session", icon = "bubble.left.and.bubble.right",
                     detail = if (state.supportsTaskGroupContexts) "Start a new task with fresh bots." else if (state.supportsGroupMemberPicker) "Original members are preselected. You can change them." else "Reuse the same bots in a fresh chat.") {

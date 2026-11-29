@@ -48,7 +48,7 @@ pub enum After {
     Backends,
     Update,
     Saved,
-    GroupSessionCreated,
+    BotCreated,
     StageGroupCreated,
     StageDetails {
         room: String,

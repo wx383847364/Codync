@@ -93,6 +93,13 @@ fun AppStore.saveGroup(draft: GroupDraft, onSaved: () -> Unit) = action("editor"
     onSaved()
 }
 
+/** 创建独立机器人，收到 Host 分配的新身份后打开聊天。 */
+internal fun AppStore.duplicateBot(botId: String) = action("duplicate:$botId") {
+    val response = ready().call("duplicateBot", body("botId" to botId))
+    receiveReply(response)
+    openBot(response.jsonObject.getValue("bot").jsonObject.getValue("id").jsonPrimitive.content)
+}
+
 /** 创建独立会话群，将 Host 返回的新群加入名单并打开聊天。 */
 fun AppStore.createGroupSession(botId: String, members: List<String>? = null, leader: String? = null,
     saved: () -> Unit = {}) = action("groupSession:$botId") {

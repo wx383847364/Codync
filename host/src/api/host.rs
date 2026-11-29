@@ -71,6 +71,7 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
                 "version": env!("CARGO_PKG_VERSION"),
                 "minApp": crate::compat::MIN_APP,
                 "fileImageInfo": true,
+                "duplicateBot": true,
                 "groupSessions": true,
                 "groupMemberPicker": true,
                 "optionalStageSetup": true,

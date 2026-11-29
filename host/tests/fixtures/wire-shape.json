@@ -238,6 +238,7 @@
     "hello.cloud": "null",
     "hello.computerId": "string",
     "hello.device": "string",
+    "hello.duplicateBot": "bool",
     "hello.fileImageInfo": "bool",
     "hello.groupLocalTasks": "bool",
     "hello.groupMemberActivity": "bool",

@@ -316,6 +316,11 @@ function ChatSplitView() {
     ...moveToSectionItems(bot, store, setNaming),
     { title: 'Mark as Read', icon: 'bell.badge', action: () => store.markAllRead(bot.id) },
     { title: 'Edit Profile…', icon: 'square.and.pencil', action: () => setEditing({ id: crypto.randomUUID(), draft: draftOf(bot), store }) },
+    ...(bot.kind !== 'group' && store.hello?.duplicateBot ? [{
+      title: 'Duplicate bot', icon: 'square.on.square',
+      // 在来源机器人所属电脑创建副本。
+      action: () => store.duplicateBot(bot.id),
+    }] : []),
     ...(bot.kind === 'group' && store.hasGroupSessions ? [{
       title: 'Create new group session',
       detail: store.hello?.taskGroupContexts ? 'Start a new task with fresh bots.' : store.hasGroupMemberPicker ? 'Original members are preselected. You can change them.' : 'Reuse the same bots in a fresh chat.',

@@ -601,6 +601,8 @@ export function normalizeScreen(raw: Partial<ScreenState> | undefined | null): S
 }
 
 export interface Hello {
+  /** Host 支持从已保存的配置创建独立机器人。 */
+  duplicateBot?: boolean
   /** 主机支持创建具有独立模型会话的群。 */
   groupSessions?: boolean
   stageGroups?: boolean

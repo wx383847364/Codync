@@ -427,7 +427,12 @@ struct BotListView: View {
                                     Text(L10n.tr("Lead")).font(.caption).foregroundStyle(Palette.secondary)
                                 }
                             }
-                        }.buttonStyle(.plain)
+                        }
+                        .buttonStyle(.plain)
+                        .contextActions {
+                            // 群内成员同样可以复制成独立机器人。
+                            duplicateAction(member, store: store).map { [$0] } ?? []
+                        }
                     }
                     .padding(.leading, 25)
                 }
@@ -470,6 +475,7 @@ struct BotListView: View {
                     : MenuItem("Edit profile", icon: "pencil") { editing = EditTarget(computerId: item.ref.computerId, draft: BotDraft(bot)) },
                 MenuItem("Mark as read", icon: "checkmark.message") { store.markAllRead(bot.id) },
             ]
+            if let duplicate = duplicateAction(bot, store: store) { items.append(duplicate) }
             if bot.isGroup && store.supportsGroupSessions {
                 items.append(MenuItem("Create new group session", icon: "bubble.left.and.bubble.right",
                                       detail: store.hello?.taskGroupContexts == true ? "Start a new task with fresh bots." : store.supportsGroupMemberPicker
@@ -522,6 +528,13 @@ struct BotListView: View {
             }
             return items
         }
+    }
+
+    /// 为支持复制的机器人显示操作，副本归属来源电脑。
+    private func duplicateAction(_ bot: Bot, store: BotStore) -> MenuItem? {
+        guard !bot.isGroup, store.supportsBotDuplication else { return nil }
+        // 仅提交来源 ID，配置由 Host 读取。
+        return MenuItem("Duplicate bot", icon: "square.on.square") { store.duplicateBot(bot.id) }
     }
 
     /// "Move to section ▸": the computer's other sections (by the names the user gave them, never

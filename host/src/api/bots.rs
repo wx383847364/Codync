@@ -113,6 +113,12 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             let hub = hub.clone();
             json!({"bot": tokio::task::spawn_blocking(move || hub.create_bot(cfg)).await??})
         }
+        "duplicateBot" => {
+            let id = str_arg(&b, "botId")?.to_owned();
+            let hub = hub.clone();
+            // Host 从已保存的配置创建副本，客户端只提交来源 ID。
+            json!({"bot": tokio::task::spawn_blocking(move || hub.duplicate_bot(&id)).await??})
+        }
         "createGroupSession" if b.get("roles").is_some() => hub.create_task_group(b, true).await?,
         "createGroupSession" => {
             let id = str_arg(&b, "botId")?.to_owned();

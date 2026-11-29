@@ -48,6 +48,7 @@ pub const FILTERS: [(&str, Option<Mark>); 5] = [
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action {
     NewBot,
+    DuplicateBot,
     NewGroup,
     NewGroupSession,
     NewStageGroup,
@@ -69,8 +70,9 @@ pub enum Action {
     Appearance(super::super::appearance::Appearance),
 }
 
-pub const ACTIONS: [(&str, &str, Action); 22] = [
+pub const ACTIONS: [(&str, &str, Action); 23] = [
     ("New bot…", "n", Action::NewBot),
+    ("Duplicate bot", "", Action::DuplicateBot),
     ("New group chat…", "m", Action::NewGroup),
     ("Create new group session", "", Action::NewGroupSession),
     ("Create next stage group", "", Action::NewStageGroup),

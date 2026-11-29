@@ -99,6 +99,11 @@ fn call_event(method: &str, b: &Value, p: &mut Map<String, Value>) -> Option<Eve
             }
             Event::BotCreated
         }
+        "duplicateBot" => {
+            p.insert("kind".into(), "bot".into());
+            p.insert("source".into(), "duplicate".into());
+            Event::BotCreated
+        }
         "createGroupSession" | "createStageGroup" => {
             p.insert("kind".into(), "group".into());
             if b["selection"].is_object() {
@@ -289,6 +294,9 @@ pub fn answered(event: Event, mut p: Map<String, Value>, answer: &Value) -> Opti
             p.insert("members".into(), members.map_or(0, Vec::len).into());
             p.insert("outcome".into(), if answer["replayed"] == true { "replayed" } else { "created" }.into());
         }
+        Event::BotCreated if p.get("source").and_then(Value::as_str) == Some("duplicate") => {
+            p.insert("outcome".into(), "created".into());
+        }
         Event::BotUpdated if p.contains_key("stage_action") => {
             p.insert("outcome".into(), "saved".into());
         }
@@ -334,7 +342,10 @@ pub fn answered(event: Event, mut p: Map<String, Value>, answer: &Value) -> Opti
 pub fn failed(event: Event, mut p: Map<String, Value>, error: &anyhow::Error) -> Option<(Event, Map<String, Value>)> {
     match event {
         Event::BotCreated
-            if matches!(p.get("source").and_then(Value::as_str), Some("group_session" | "stage_group")) =>
+            if matches!(
+                p.get("source").and_then(Value::as_str),
+                Some("group_session" | "stage_group" | "duplicate")
+            ) =>
         {
             p.insert("outcome".into(), "failed".into());
             p.insert("error".into(), (if error.is::<rusqlite::Error>() { "storage" } else { "other" }).into());
