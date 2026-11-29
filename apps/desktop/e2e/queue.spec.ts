@@ -143,3 +143,90 @@ test('bot details show reported usage and the handoff continues the queued task'
     await browser.close()
   }
 })
+
+/** 从真实停止按钮进入行内编辑，取消和重发都保留普通草稿。 */
+test('edit and resend a stopped private message without replacing the composer draft', async () => {
+  const { browser, page } = await attach()
+  const name = `Resend e2e ${Date.now()}`
+  let botId: string | undefined
+  try {
+    const bot = await steerBot(page, name, 90)
+    botId = bot.id
+    await page.locator('.roster-row', { hasText: name }).click()
+    await typeMessage(page, 'Wait 50 seconds')
+    const stop = page.locator('.composer').getByRole('button', { name: 'Stop', exact: true })
+    await stop.click()
+
+    const transcript = page.locator('.transcript')
+    const message = transcript.locator('.message.user').filter({ hasText: 'Wait 50 seconds' })
+    const edit = message.getByRole('button', { name: 'Edit and resend' })
+    await expect(edit).toBeVisible()
+    const composer = page.locator('.composer textarea')
+    await composer.fill('Keep this separate draft')
+    await edit.click()
+    const editor = transcript.getByRole('textbox', { name: 'Edit message' })
+    await expect(editor).toHaveValue('Wait 50 seconds')
+    await editor.fill('Cancel this edit')
+    await transcript.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(message).toBeVisible()
+    await expect(composer).toHaveValue('Keep this separate draft')
+
+    await message.getByText('Wait 50 seconds').click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Edit and resend', exact: true }).click()
+    await editor.fill('Answer directly')
+    await transcript.getByRole('button', { name: 'Send again', exact: true }).click()
+    await expect(editor).toBeHidden()
+    await expect(transcript.getByText('Answer directly', { exact: true })).toHaveCount(1)
+    await expect(message).toBeVisible()
+    await expect(edit).toBeHidden()
+    await expect(composer).toHaveValue('Keep this separate draft')
+    // Host 已接受且实际启动新回合，不能只看到乐观发送气泡。
+    await expect.poll(() => started(page, bot.id, 'Answer directly')).toBe(true)
+  } finally {
+    if (botId) {
+      await api(page, 'stop', { botId }).catch(() => {})
+      await api(page, 'deleteBot', { botId }).catch(() => {})
+    }
+    await browser.close()
+  }
+})
+
+/** 实际群聊界面从停止进入编辑，修改 @ 后新派工只指向更新的成员。 */
+test('edit and resend a stopped group request to a different member', async () => {
+  const { browser, page } = await attach()
+  const suffix = Date.now().toString()
+  const builder = `Builder${suffix}`
+  const reviewer = `Reviewer${suffix}`
+  const room = `Resend group ${suffix}`
+  const created: string[] = []
+  let group: string | undefined
+  try {
+    created.push((await steerBot(page, builder, 90)).id)
+    const other = await steerBot(page, reviewer, 90)
+    created.push(other.id)
+    group = (await api<{ bot: { id: string } }>(page, 'createBot', { name: room, kind: 'group', members: created })).bot.id
+    await page.locator('.roster-row', { hasText: room }).click()
+    const original = `@${builder} wait for the old request`
+    await typeMessage(page, original)
+    await page.locator('.composer').getByRole('button', { name: 'Stop', exact: true }).click()
+
+    const transcript = page.locator('.transcript')
+    await transcript.getByRole('button', { name: 'Edit and resend' }).click()
+    const editor = transcript.getByRole('textbox', { name: 'Edit message' })
+    await expect(editor).toHaveValue(original)
+    const revised = `@${reviewer} answer directly`
+    await editor.fill(revised)
+    await transcript.getByRole('button', { name: 'Send again', exact: true }).click()
+    await expect(transcript.getByText(original, { exact: true })).toBeVisible()
+    await expect(transcript.getByText(revised, { exact: true })).toBeVisible()
+    const { entries } = await api<{ entries: { data: { text?: string; resolvedMentions?: string[] } }[] }>(page, 'history', { botId: group })
+    expect(entries.find(e => e.data.text === revised)?.data.resolvedMentions).toEqual([other.id])
+  } finally {
+    if (group) {
+      await api(page, 'stop', { botId: group }).catch(() => {})
+      await api(page, 'deleteBot', { botId: group }).catch(() => {})
+    }
+    for (const id of created) await api(page, 'deleteBot', { botId: id }).catch(() => {})
+    await browser.close()
+  }
+})

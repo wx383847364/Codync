@@ -1,5 +1,9 @@
 //! The `entries` table: the transcript of every chat.
 
+mod resend;
+pub(crate) use resend::StoppedMessageUnavailable;
+pub(super) use resend::{accept_resend, mark_stopped, repeated_user_send};
+
 use super::model::{Entry, EntryKind, Lane};
 use super::{Store, logged, next_rev, now_ms};
 use crate::LockExt;
@@ -50,6 +54,18 @@ pub(super) fn write_entry(
     )?;
     ensure!(changed == 1, "the chat was deleted");
     Ok(c.query_row(&format!("SELECT {ENTRY_COLS} FROM entries WHERE id=?"), [id], row_entry)?)
+}
+
+/// 发送请求的预查与写入事务都只匹配同一会话的用户消息。
+fn user_by_nonce(c: &rusqlite::Connection, chat: &str, nonce: &str) -> rusqlite::Result<Option<Entry>> {
+    c.query_row(
+        &format!(
+            "SELECT {ENTRY_COLS} FROM entries WHERE bot_id=?1 AND kind='user' AND json_extract(data,'$.clientNonce')=?2"
+        ),
+        params![chat, nonce],
+        row_entry,
+    )
+    .optional()
 }
 
 /// 在调用方读事务内复用可见消息搜索，不另取锁，也不改变原有私聊搜索语义。
@@ -141,16 +157,9 @@ impl Store {
         logged("entry", row.optional()).flatten()
     }
 
+    /// 用发送 ID 找到该会话已接受的用户消息。
     pub fn find_by_nonce(&self, bot_id: &str, nonce: &str) -> Option<Entry> {
-        let c = self.db.locked();
-        let row = c.query_row(
-            &format!(
-                "SELECT {ENTRY_COLS} FROM entries WHERE bot_id = ?1 AND kind = 'user' AND json_extract(data, '$.clientNonce') = ?2"
-            ),
-            params![bot_id, nonce],
-            row_entry,
-        );
-        logged("entry by nonce", row.optional()).flatten()
+        logged("entry by nonce", user_by_nonce(&self.db.locked(), bot_id, nonce)).flatten()
     }
 
     /// What a voice call carried in `bot_id`'s chat (`chat::calls`), oldest first: its messages and final replies.

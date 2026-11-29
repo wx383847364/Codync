@@ -374,6 +374,8 @@ export interface DeliveryRow {
 }
 
 export interface EntryData {
+  stoppedForResend?: boolean
+  resentAs?: string
   executor?: "host"
   deliveryAttempt?: number
   parentDeliveryId?: string | null

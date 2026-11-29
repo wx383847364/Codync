@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use super::super::app::{After, AgentModel, App, Entry, Overlay, Toggle, rename_fold};
 use super::super::l10n::tr;
-use super::{Market, MemoryMode, Reply, Shell, open_browser, s};
+use super::{Market, MemoryMode, Reply, Shell, Submit, open_browser, s};
 
 impl App {
     /// 更新当前详情的会话统计，准备交接后返回原聊天。
@@ -268,9 +268,25 @@ impl App {
                 let input = self.client.spawn_term(id.to_owned(), self.tx.clone());
                 self.shell = Some(Shell { id: id.to_owned(), input, backend, exited: None, out: vec![] });
             }
+            Reply::StoppedMessageResent { ref entry, ref nonce } => {
+                if let Some(index) = self.resend_editor(entry, nonce) {
+                    self.overlays.remove(index);
+                    self.flash("Message sent");
+                }
+            }
             Reply::FieldsSaved => {
-                if let Some(i) = self.overlays.iter().rposition(|o| matches!(o, Overlay::Fields(_))) {
-                    self.overlays.truncate(i);
+                if let Some(i) = self.overlays.iter().rposition(|o| {
+                    // 其他表单的迟到保存回执不能关闭独立的重发编辑器。
+                    matches!(o, Overlay::Fields(f) if !matches!(f.submit, Submit::ResendStopped { .. }))
+                }) {
+                    if self.overlays[i + 1..]
+                        .iter()
+                        .any(|o| matches!(o, Overlay::Fields(f) if matches!(f.submit, Submit::ResendStopped { .. })))
+                    {
+                        self.overlays.remove(i);
+                    } else {
+                        self.overlays.truncate(i);
+                    }
                 }
                 if let Some(Overlay::Agent(a)) = self.overlays.last_mut()
                     && v.get("signedIn").is_some()
@@ -349,6 +365,16 @@ impl App {
         }
     }
 
+    /// 响应可能迟到，用原消息 ID 和提交 ID 定位同一份重发编辑。
+    fn resend_editor(&self, source: &str, submitted_nonce: &str) -> Option<usize> {
+        self.overlays.iter().rposition(|overlay| {
+            matches!(overlay, Overlay::Fields(fields) if matches!(&fields.submit,
+                Submit::ResendStopped { entry, submission: Some((_, nonce)), .. }
+                    if source == entry && submitted_nonce == nonce))
+        })
+    }
+
+    /// 将命令失败反馈给仍在等待的界面。
     fn sheet_error(&mut self, r: &Reply, e: String) {
         match r {
             Reply::Models(backend) => {
@@ -360,8 +386,16 @@ impl App {
                     f.error = Some(e);
                 }
             }
+            Reply::StoppedMessageResent { entry, nonce } => {
+                if let Some(index) = self.resend_editor(entry, nonce)
+                    && let Overlay::Fields(fields) = &mut self.overlays[index]
+                {
+                    fields.saving = false;
+                    fields.error = Some(e);
+                }
+            }
             Reply::FieldsSaved | Reply::SectionRenamed { .. } => match self.overlays.last_mut() {
-                Some(Overlay::Fields(f)) => {
+                Some(Overlay::Fields(f)) if !matches!(f.submit, Submit::ResendStopped { .. }) => {
                     f.saving = false;
                     f.error = Some(e);
                 }

@@ -142,6 +142,7 @@ pub fn spawn(hub: Arc<Hub>, base: BotConfig) -> BotHandle {
         files: files::FileShares::default(),
         perms: HashMap::new(),
         stop_requested: false,
+        stopped_user_entry: None,
         cancel_deadline: None,
         exit_tail: None,
         tools_changed: false,
@@ -358,6 +359,8 @@ struct Actor {
     /// permission entry id -> who waits for the answer
     perms: HashMap<String, updates::Answer>,
     stop_requested: bool,
+    /// 用户主动停止的私聊来源，等待该回合确认结束才开放重发。
+    stopped_user_entry: Option<String>,
     /// A cancelled turn still running past this stops its agent process.
     cancel_deadline: Option<Instant>,
     /// Last stderr lines of an agent process that just exited.

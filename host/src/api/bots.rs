@@ -1,5 +1,7 @@
 //! Bot and chat methods: roster, messages, uploads, memory, artifacts, routines and the bots' own MCP calls.
 
+mod sending;
+
 use super::devices::Caller;
 use super::str_arg;
 use crate::agent::bot::Cmd;
@@ -269,97 +271,8 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             )
             .await?
         }
-        "send" => {
-            let bot = str_arg(&b, "botId")?;
-            let raw_text = b["text"].as_str().unwrap_or_default();
-            let text = raw_text.trim();
-            let uploads: Vec<&str> =
-                b["attachments"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-            if text.is_empty() && uploads.is_empty() {
-                bail!("empty message");
-            }
-            let nonce = b["clientNonce"].as_str().unwrap_or_default();
-            if !nonce.is_empty()
-                && let Some(e) = hub.store.find_by_nonce(bot, nonce)
-            {
-                return Ok(ControlFlow::Break(json!({"entry": e})));
-            }
-            let row = hub.store.bot(bot)?.filter(|r| !r.deleted).ok_or_else(|| anyhow!("unknown bot"))?;
-            // 在原始请求上校验 UTF-16 范围，host 裁剪正文时同步移动绑定。
-            let supplied: Vec<crate::chat::mentions::Mention> =
-                b.get("mentions").cloned().map(serde_json::from_value).transpose()?.unwrap_or_default();
-            let mentions =
-                crate::chat::mentions::checked(raw_text, &supplied, &row.config.members).inspect_err(|_| {
-                    // 只上报失败分类，不记录正文、成员ID或名称。
-                    crate::analytics::capture(
-                        hub,
-                        crate::analytics::Event::GroupMentionRejected,
-                        json!({"category":"invalid_binding"}).as_object().cloned().unwrap_or_default(),
-                    );
-                })?;
-            // `replyTo`: the message of this chat it answers (`chat::replies`).
-            let reply = match b["replyTo"].as_str().filter(|id| !id.is_empty()) {
-                Some(id) => Some(crate::chat::replies::quote(&hub.store, bot, id)?),
-                None => None,
-            };
-            let mut attachments = Vec::new();
-            if !uploads.is_empty() {
-                let root = crate::chat::uploads::root(&row.config);
-                for id in uploads {
-                    attachments.push(crate::chat::uploads::resolve(&root, id)?.1);
-                }
-            }
-            let mut data =
-                json!({"text": text, "clientNonce": nonce, "attachments": attachments, "mentions": mentions});
-            if mentions.iter().any(|m| m.workspace_file.is_some()) {
-                let sources = workspace_files::sources(&hub.store, &row.config)?;
-                let message = text.to_owned();
-                // 先完成核验再提交消息；客户端提供的路径不直接进入提示。
-                let paths =
-                    tokio::task::spawn_blocking(move || workspace_files::resolve(&sources, &message, &mentions))
-                        .await??;
-                // 磁盘核验会让出线程；同 nonce 的并发重试可能已完成入库。
-                if !nonce.is_empty()
-                    && let Some(entry) = hub.store.find_by_nonce(bot, nonce)
-                {
-                    return Ok(ControlFlow::Break(json!({"entry": entry})));
-                }
-                data["workspaceFilePaths"] = json!(paths);
-            }
-            // What the user pasted rather than typed: memory never takes it as the user's own words.
-            let pasted: Vec<&str> = b["pasted"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(str::trim)
-                .filter(|p| !p.is_empty() && text.contains(p))
-                .collect();
-            if !pasted.is_empty() {
-                data["pasted"] = json!(pasted);
-            }
-            if let Some(reply) = reply {
-                data["replyTo"] = reply;
-            }
-            // Said on a voice call (on-device or speech to text): the apps show it in the call's conversation.
-            if let Some(call) = b["call"].as_str() {
-                data["call"] = crate::chat::calls::checked(call)?.into();
-                crate::chat::calls::heard(hub, bot, call, caller.device_key())?;
-            }
-            // 仅当前本机用户提交的独立文字可以命中登记别名；回复、语音、粘贴和引用沿用普通聊天。
-            if matches!(caller, Caller::Local)
-                && row.config.is_group()
-                && data["attachments"].as_array().is_some_and(Vec::is_empty)
-                && b["mentions"].as_array().is_none_or(Vec::is_empty)
-                && b["replyTo"].is_null()
-                && b["call"].is_null()
-                && pasted.is_empty()
-                && let Some(entry) = crate::local_tasks::try_alias(hub, &row.config, text, nonce).await?
-            {
-                return Ok(ControlFlow::Break(json!({"entry":entry})));
-            }
-            json!({"entry": crate::chat::messages::post(hub, &row.config, data)?})
-        }
+        "send" => sending::send(hub, caller, &b).await?,
+        "resendStoppedMessage" => sending::resend(hub, &b).await?,
         // A voice call is on (its audio flows): the lead speaks first.
         "callStarted" => {
             let call = b["callId"].as_str().map(crate::chat::calls::checked).transpose()?;
@@ -402,10 +315,9 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
         "stop" => {
             let bot = str_arg(&b, "botId")?;
             match hub.store.bot(bot)? {
-                Some(row) if row.config.is_group() && !matches!(caller, Caller::Local) => {
-                    hub.cancel_deliveries_scoped(bot, None, "群聊已停止", false)?;
+                Some(row) if row.config.is_group() => {
+                    crate::chat::group::stop(hub, bot, matches!(caller, Caller::Local))?;
                 }
-                Some(row) if row.config.is_group() => crate::chat::group::stop(hub, bot)?,
                 _ => hub.send_cmd(bot, Cmd::Stop)?,
             }
             json!({})

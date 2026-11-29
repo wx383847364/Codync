@@ -10,9 +10,11 @@ else a generic "Bug fixes and improvements" line. Delete old sections.
 ## 2.56.0
 
 ### zh-Hant
+- 停止私聊或群組派工後，可修改原訊息並在同一個對話重新傳送。
 - 在群組中辨識由主機直接執行的派工，並從原派工查看結果和下載證據。
 
 ### en-US
+- Edit and resend a stopped request in the same private or group chat.
 - See which group assignments the Host runs directly, and open their results and evidence from the original card.
 
 ## 2.54.1

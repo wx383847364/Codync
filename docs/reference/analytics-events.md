@@ -209,6 +209,10 @@ Group delivery events: `group_delivery_accepted` (`kind`, `source`, target count
 `category`), and `group_mention_rejected` (`category`). These never include message
 text, prompts, names, bot/delivery IDs, keys or file content.
 
+The Host records `stopped_message_resent` with `outcome` (`sent` or `failed`)
+and `category` (`accepted`, `source_unavailable`, or `submission_failed`).
+The event carries only those two fields.
+
 Group context events: `group_context_prepared` (`outcome`, protected/background estimated
 tokens, background budget, nullable reported context used/size) and
 `group_context_compacted` (`outcome`: confirmed/unconfirmed/failed/cancelled/timeout,

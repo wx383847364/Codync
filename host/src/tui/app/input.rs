@@ -19,6 +19,12 @@ impl App {
             let _ = sh.input.send(s.as_bytes().to_vec());
             return;
         }
+        // 行内编辑提交后冻结文案，忽略等待回执时的粘贴。
+        if matches!(self.overlays.last(), Some(Overlay::Fields(fields))
+            if fields.saving && matches!(fields.submit, crate::tui::manage::Submit::ResendStopped { .. }))
+        {
+            return;
+        }
         let s = s.replace("\r\n", "\n").replace('\r', "\n");
         if let Some(ed) = self.top_editor() {
             ed.insert(&s);

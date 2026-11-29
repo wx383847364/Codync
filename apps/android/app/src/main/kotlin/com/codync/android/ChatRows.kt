@@ -220,44 +220,26 @@ internal class ConnectionRequestActions(val openApp: (String, ComposioApp) -> Un
     }
 }
 
-/** The menu a message opens on long press: copy, reply quoting it, what the agent did. */
-private fun messageMenu(context: android.content.Context, entry: Entry, reply: (() -> Unit)?, trace: (() -> Unit)?) = buildList {
+/** 打开消息长按菜单，根据消息状态显示复制、引用、重发或执行详情。 */
+internal fun messageMenu(context: android.content.Context, entry: Entry, reply: (() -> Unit)?, trace: (() -> Unit)?,
+    edit: (() -> Unit)? = null
+) = buildList {
     add(MenuItem("Copy", icon = "square.on.square") {
         context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Message", entry.text))
     })
     if (reply != null) add(MenuItem("Reply", icon = "arrowshape.turn.up.left", action = reply))
     if (trace != null) add(MenuItem("Show what it did", icon = "list.bullet", action = trace))
+    if (edit != null) add(MenuItem("Edit and resend", icon = "pencil", action = edit))
 }
 
 internal val quickReactions = listOf("👍", "❤️", "😂", "🎉", "👀", "✅")
 
-private fun reactionPick(entry: Entry, store: AppStore) = ReactionPick(quickReactions, entry.reactions) { emoji ->
+/** 将行内消息反应转交给对应会话。 */
+internal fun reactionPick(entry: Entry, store: AppStore) = ReactionPick(quickReactions, entry.reactions) { emoji ->
     store.command("react", body("entryId" to entry.id, "emoji" to emoji), "react:" + entry.id)
 }
 
 internal val Entry.reactions: List<String> get() = (data["reactions"] as? JsonArray)?.map { it.jsonPrimitive.content }.orEmpty()
-
-@Composable private fun UserBubble(entry: Entry, state: AppState, store: AppStore, reply: (() -> Unit)?) {
-    val context = LocalContext.current
-    val focus = LocalFocusManager.current
-    val attachments = entry.data["attachments"]?.jsonArray?.map { WireJson.decodeFromJsonElement<Attachment>(it) }.orEmpty()
-    Column(Modifier.fillMaxWidth().padding(start = 56.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (attachments.isNotEmpty()) AttachmentList(attachments, entry.botId, state, store)
-        val quote = entry.replyTo
-        if (entry.text.isNotEmpty() || quote != null) Box(Modifier.clip(RoundedRectangle(18.dp)).background(Palette.bubbleUser)
-            .contextActions(reactions = reactionPick(entry, store), onClick = { focus.clearFocus() }, preview = { SelectionContainer { UserText(entry.text, quote) } }) {
-                messageMenu(context, entry, reply, null)
-            }) { UserText(entry.text, quote) }
-        SendStatusLine(entry.status)
-    }
-}
-
-@Composable private fun UserText(text: String, quote: ReplyQuote? = null) {
-    Column(Modifier.background(Palette.bubbleUser).padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (quote != null) QuoteLine(quote.text)
-        if (text.isNotEmpty()) Text(text, style = Type.body, color = Palette.text)
-    }
-}
 
 /** The message a reply quotes, as its first line without Markdown markers: in its bubble, and in the composer while replying. */
 @Composable internal fun QuoteLine(text: String, modifier: Modifier = Modifier) {
@@ -267,7 +249,8 @@ internal val Entry.reactions: List<String> get() = (data["reactions"] as? JsonAr
     }
 }
 
-@Composable private fun SendStatusLine(status: String?) {
+/** 显示消息在发送队列中的当前状态。 */
+@Composable internal fun SendStatusLine(status: String?) {
     val text = when (status) {
         "sending" -> "Sending…"
         "cancelled" -> "Not sent — stopped"

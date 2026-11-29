@@ -202,6 +202,14 @@ fn entry_lines(
             ];
             if e.data["status"] == "cancelled" {
                 head.push(Span::styled(" · not sent", t.red));
+            } else if e.data["stoppedForResend"] == true {
+                head.push(Span::styled(format!(" · {}", tr("Stopped.")), t.dim));
+                if e.can_resend()
+                    && b.stage.as_ref().is_none_or(|stage| !stage.read_only())
+                    && app.pick.as_deref() == Some(e.id.as_str())
+                {
+                    head.push(Span::styled(format!(" · e {}", tr("Edit and resend")), t.secondary));
+                }
             }
             out.lines.push(Line::from(head));
             out.lines.extend(quote_line(e, width));

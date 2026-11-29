@@ -256,6 +256,11 @@ impl Entry {
         crate::store::message_text(&self.data)
     }
 
+    /// 只有 Host 确认停止且尚未重发的用户消息可选用重发操作。
+    pub fn can_resend(&self) -> bool {
+        self.kind == Kind::User && self.data["stoppedForResend"] == true && self.data["resentAs"].is_null()
+    }
+
     /// What the chat shows as a message: the user's, and each turn's final reply.
     pub fn is_message(&self) -> bool {
         self.kind == Kind::User || self.is_final() || self.data["connectionRequest"].is_object()

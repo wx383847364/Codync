@@ -449,3 +449,101 @@ async fn a_stop_while_the_agent_decides_keeps_the_message_dropped() {
     assert_eq!(dropped["data"]["removed"], Value::Null, "the chat says it wasn't sent");
     assert_eq!(host.requests(&bot, "session/prompt").len(), 1);
 }
+
+/// 停止只标记实际执行的来源；重发保留附件并将并发重试归为一次执行。
+#[tokio::test]
+async fn stopped_private_message_can_be_edited_and_resent_once() {
+    if python_missing() {
+        return;
+    }
+    let host = Host::start().await;
+    let bot = host.fixture_bot("Waiting", "steer_agent.py", "plain 50").await;
+    let upload = uuid::Uuid::new_v4().to_string();
+    host.call(
+        "upload",
+        json!({"botId":bot,"uploadId":upload,"name":"request.txt","offset":0,"data":"aGVsbG8=","done":true}),
+    )
+    .await;
+    let sent = host.call("send", json!({"botId":bot,"text":"wait 50 seconds","attachments":[upload]})).await;
+    let source = sent["entry"]["id"].as_str().unwrap();
+    eventually("the original prompt reached ACP", Duration::from_secs(15), async || {
+        host.requests(&bot, "session/prompt").len() == 1
+    })
+    .await;
+    let queued = host.call("send", json!({"botId":bot,"text":"queued separately"})).await;
+    let queued = queued["entry"]["id"].as_str().unwrap();
+    let payload = json!({"botId":bot,"entryId":source,"text":"answer directly","clientNonce":"resend-once"});
+    host.refused("resendStoppedMessage", payload.clone()).await;
+    host.call("stop", json!({"botId":bot})).await;
+    eventually("the stopped turn is available to edit", Duration::from_secs(15), async || {
+        entry(&host, &bot, source).await["data"]["stoppedForResend"] == true
+    })
+    .await;
+    let dropped = entry(&host, &bot, queued).await;
+    assert_eq!(dropped["data"]["status"], "cancelled");
+    assert!(dropped["data"]["stoppedForResend"].is_null());
+
+    let (resent, repeated) =
+        tokio::join!(host.call("resendStoppedMessage", payload.clone()), host.call("resendStoppedMessage", payload));
+    assert_eq!(resent["entry"]["id"], repeated["entry"]["id"]);
+    assert_eq!(resent["entry"]["data"]["attachments"][0]["id"], upload);
+    assert_eq!(resent["entry"]["data"]["resendsEntryId"], source);
+    let original = entry(&host, &bot, source).await;
+    assert_eq!(original["data"]["text"], "wait 50 seconds");
+    assert_eq!(original["data"]["resentAs"], resent["entry"]["id"]);
+    host.refused("resendStoppedMessage", json!({"botId":bot,"entryId":source,"text":"third","clientNonce":"another"}))
+        .await;
+    eventually("one revised prompt reached ACP", Duration::from_secs(15), async || {
+        host.requests(&bot, "session/prompt").len() == 2
+    })
+    .await;
+    let prompts = host.requests(&bot, "session/prompt");
+    assert!(prompts[1]["params"]["prompt"].to_string().contains("answer directly"));
+}
+
+/// 群聊停止保留原投递并按编辑后的 @ 建立只包含新接收人的批次。
+#[tokio::test]
+async fn stopped_group_message_can_change_the_recipient() {
+    if python_missing() {
+        return;
+    }
+    let host = Host::start().await;
+    let first = host.fixture_bot("李", "steer_agent.py", "plain 50").await;
+    let second = host.bot("李华", "auto").await;
+    let room = host.call("createBot", json!({"name":"Build room","kind":"group","members":[first,second]})).await;
+    let room = room["bot"]["id"].as_str().unwrap();
+    let sent = host
+        .call(
+            "send",
+            json!({
+                "botId":room,"text":"@李 wait","mentions":[{"botId":first,"start":0,"end":2}]
+            }),
+        )
+        .await;
+    let source = sent["entry"]["id"].as_str().unwrap();
+    let card = format!("delivery-card-{source}-1");
+    eventually("only the original member starts", Duration::from_secs(15), async || {
+        host.requests(&first, "session/prompt").len() == 1
+    })
+    .await;
+    let wrong_room = json!({"botId":first,"entryId":source,"text":"wrong room","clientNonce":"other-room"});
+    host.call("stop", json!({"botId":room})).await;
+    host.refused("resendStoppedMessage", wrong_room).await;
+    assert_eq!(entry(&host, room, source).await["data"]["stoppedForResend"], true);
+
+    let revised = host
+        .call(
+            "resendStoppedMessage",
+            json!({
+                "botId":room,"entryId":source,"text":"@李华 answer now","clientNonce":"group-resend"
+            }),
+        )
+        .await;
+    let replacement = revised["entry"]["id"].as_str().unwrap();
+    let new_card = format!("delivery-card-{replacement}-1");
+    assert_eq!(entry(&host, room, &card).await["data"]["deliveryRows"][0]["status"], "cancelled");
+    assert_eq!(revised["entry"]["data"]["resolvedMentions"], json!([second]));
+    let new_rows = entry(&host, room, &new_card).await["data"]["deliveryRows"].clone();
+    assert_eq!(new_rows.as_array().unwrap().len(), 1);
+    assert_eq!(new_rows[0]["targetBotId"], second);
+}

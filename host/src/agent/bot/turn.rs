@@ -124,6 +124,7 @@ impl Actor {
         self.announce = None;
         self.first_prompt = None;
         self.stop_requested = false;
+        self.stopped_user_entry = None;
         self.cancel_deadline = None;
         let team_turn = if self.group_compaction.is_some() {
             crate::chat::team::Turn::Maintenance
@@ -412,6 +413,16 @@ impl Actor {
             (_, "refusal") => self.stop_notice("The agent declined to continue.", "refusal"),
             (Ok(_), "end_turn") if !stopped => crate::market::agent_sign_in::answered(&self.hub, &self.cfg.backend),
             _ => {}
+        }
+        if let Some(id) = self.stopped_user_entry.take() {
+            // 停止确认后才发布来源，即使用户的点击领先于客户端收到停止提示。
+            let result = self.hub.transcript_update(|| {
+                let entry = self.hub.store.mark_stopped_message(&self.cfg.id, &id)?;
+                Ok(((), entry.into_iter().collect()))
+            });
+            if let Err(error) = result {
+                tracing::warn!(%error, "couldn't record stopped message");
+            }
         }
         let failure = done.as_ref().err().filter(|_| !self.stop_requested);
         let failed = failure.is_some();

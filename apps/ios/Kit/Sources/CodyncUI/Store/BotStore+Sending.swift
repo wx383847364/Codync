@@ -159,6 +159,25 @@ extension BotStore {
         return true
     }
 
+    /// 通过同一提交 ID 重试断线请求，并将 Host 接受的新消息合入会话。
+    func resendStoppedMessage(_ source: Entry, text: String, nonce: String) async throws {
+        struct Body: Encodable {
+            let botId: String
+            let entryId: String
+            let text: String
+            let clientNonce: String
+        }
+        struct Response: Decodable { let entry: Entry }
+        let body = Body(botId: source.botId, entryId: source.id, text: text, clientNonce: nonce)
+        let result: Response = try await withLink(replay: true) { client in
+            // 只提交编辑后的正文，引用和附件由 Host 从原消息确认。
+            try await client.call("resendStoppedMessage", body)
+        }
+        upsert(result.entry)
+        onPromptSent()
+        if let bot = bots[source.botId] { onSent?(bot, .delivered) }
+    }
+
     /// 将本次正文和身份冻结为同一发送记录，重试不重新解析名字。
     public func send(_ text: String, to botId: String, files: [OutgoingFile] = []) {
         send(text, to: botId, replyTo: nil, nonce: UUID().uuidString, files: files)

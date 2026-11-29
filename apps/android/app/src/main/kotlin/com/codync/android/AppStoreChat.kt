@@ -236,6 +236,12 @@ internal fun AppStore.startHandoff(entry: Entry) = command("startHandoff", body(
 /** Carries on with the bot's current conversation instead of the handoff. */
 internal fun AppStore.keepConversation(entry: Entry) = command("keepConversation", body("entryId" to entry.id), "handoff:" + entry.id)
 
+/** 提交修改后的消息，失败由行内编辑器显示，已收到的新消息通过镜像同步。 */
+internal suspend fun AppStore.resendStoppedMessage(entry: Entry, text: String, nonce: String) {
+    val payload = body("botId" to entry.botId, "entryId" to entry.id, "text" to text, "clientNonce" to nonce)
+    receiveReply(hostCall("resendStoppedMessage", payload, 30_000))
+}
+
 /** Saves the user's version of a handoff that hasn't been sent; whether it did (its error shows). */
 internal suspend fun AppStore.editHandoff(entry: Entry, text: String): Boolean = try {
     hostCall("editHandoff", body("entryId" to entry.id, "text" to text), 30_000)

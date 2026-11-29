@@ -25,16 +25,7 @@ pub fn post(hub: &Arc<Hub>, cfg: &BotConfig, mut data: Value) -> Result<Entry> {
     }
     // 新旧客户端统一在入库时解析；保存后不再按后来改名重新路由。
     let e = if cfg.is_group() {
-        let members = cfg
-            .members
-            .iter()
-            .map(|id| hub.store.bot(id))
-            .collect::<Result<Vec<_>>>()?
-            .into_iter()
-            .flatten()
-            .filter(|r| !r.deleted)
-            .map(|r| r.config)
-            .collect::<Vec<_>>();
+        let members = crate::chat::group::member_configs(&hub.store, cfg)?;
         let (targets, direct) = crate::chat::mentions::route(
             data["text"].as_str().unwrap_or_default(),
             &mentions,

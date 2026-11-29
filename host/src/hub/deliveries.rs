@@ -4,7 +4,7 @@ use super::Hub;
 use crate::LockExt;
 use crate::store::{
     Entry,
-    deliveries::{Delivery, Status},
+    deliveries::{Cancellation, Delivery, Status},
 };
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
@@ -60,9 +60,12 @@ impl Hub {
     /// 用户消息与投递原子入库后一起发布。
     pub fn post_group(&self, room: &str, data: &Value, targets: &[String]) -> Result<Entry> {
         let _guard = self.emit_lock.locked();
-        let (entry, cards) = self.store.post_group(room, data, targets)?;
-        self.delivery_entries(std::slice::from_ref(&entry));
-        self.delivery_entries(&cards);
+        let (entry, changes) = self.store.post_group(room, data, targets)?;
+        // 相同 nonce 重放时直接返回原回执，不广播较旧修订号。
+        if changes.is_empty() {
+            return Ok(entry);
+        }
+        self.delivery_entries(&changes);
         crate::analytics::capture(
             self,
             crate::analytics::Event::GroupDeliveryAccepted,
@@ -227,24 +230,25 @@ impl Hub {
 
     /// 持久取消和发布成功后调用方才能停止执行。
     pub fn cancel_deliveries(&self, room: &str, target: Option<&str>, reason: &str) -> Result<()> {
-        self.cancel_deliveries_scoped(room, target, reason, true)
+        self.cancel_deliveries_scoped(room, target, Cancellation::Other(reason), true)
+    }
+
+    /// 用户停止整个群时，取消当前调用者权限范围内的工作。
+    pub(crate) fn stop_group_deliveries(&self, room: &str, include_host: bool) -> Result<()> {
+        self.cancel_deliveries_scoped(room, None, Cancellation::UserStop, include_host)
     }
 
     /// 只取消调用者权限覆盖的执行，并发布对应原卡。
-    pub(crate) fn cancel_deliveries_scoped(
+    fn cancel_deliveries_scoped(
         &self,
         room: &str,
         target: Option<&str>,
-        reason: &str,
+        cancellation: Cancellation<'_>,
         include_host: bool,
     ) -> Result<()> {
         let refresh = {
             let _guard = self.emit_lock.locked();
-            let (cancelled, cards) = if include_host {
-                self.store.cancel_deliveries(room, target, reason)?
-            } else {
-                self.store.cancel_deliveries_scoped(room, target, reason, false)?
-            };
+            let (cancelled, cards) = self.store.cancel_deliveries_scoped(room, target, cancellation, include_host)?;
             self.delivery_entries(&cards);
             self.stop_delivery_turns(&cancelled);
             !cancelled.is_empty()

@@ -264,6 +264,31 @@
 .bubble.agent {
   background: var(--chat-agent);
 }
+.message.user .message-body.editing-stopped-message {
+  width: min(100%, 640px);
+  max-width: 100%;
+  margin-left: 0;
+}
+.stopped-message-editor {
+  width: 100%;
+}
+.stopped-message-field {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+}
+.stopped-message-field textarea {
+  width: 100%;
+  max-height: min(46vh, 26rem);
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-m);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+  user-select: text;
+}
 .file-message-cards {
   display: grid;
   gap: 6px;

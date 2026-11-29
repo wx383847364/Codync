@@ -82,6 +82,18 @@ export class BotSending extends BotSync {
     })()
   }
 
+  /** 重发使用独立提交身份，原消息的附件、引用和路由由 Host 校验。 */
+  async resendStoppedMessage(entry: Entry, text: string, clientNonce: string) {
+    const { entry: resent } = await this.withLink(
+      // 请求重放时继续使用同一提交 ID，避免连接中断后再次派工。
+      (client) => client.call<{ entry: Entry }>('resendStoppedMessage', { botId: entry.botId, entryId: entry.id, text, clientNonce }),
+      true,
+    )
+    this.upsert(resent)
+    this.changed()
+    prefs.promptsSent.set(prefs.promptsSent.get() + 1)
+  }
+
   /** 存储故障从 bot 状态恢复，不依赖卡片；操作不自动重放。 */
   retryDeliverySave(botId: string) { return this.perform((c) => c.call('retryDeliverySave', { botId })) }
 

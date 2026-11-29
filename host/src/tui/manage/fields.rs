@@ -67,7 +67,12 @@ impl App {
     /// 处理详情选择，打开工作区列表时保留背后的群资料。
     pub(in crate::tui) fn fields_key(&mut self, mut f: Box<Fields>, k: KeyEvent) -> Option<Overlay> {
         if f.saving {
-            return if k.code == KeyCode::Esc { None } else { Some(Overlay::Fields(f)) };
+            // 提交重发时等待结果，迟到的答复不会关掉下一个编辑窗口。
+            return if k.code == KeyCode::Esc && !matches!(f.submit, Submit::ResendStopped { .. }) {
+                None
+            } else {
+                Some(Overlay::Fields(f))
+            };
         }
         let rows = f.offset() + f.inputs.len();
         let on_choice = f.offset() == 1 && f.cursor == 0;
@@ -114,7 +119,7 @@ impl App {
             .collect();
         f.saving = true;
         f.error = None;
-        match &f.submit {
+        match &mut f.submit {
             Submit::Icon(target) => {
                 let mut body = json!({"target": target, "tinted": f.choice == 1});
                 if f.choice == 2 {
@@ -145,6 +150,20 @@ impl App {
             Submit::Import => self.sheet("importConnectors", json!({"config": values["config"]}), Reply::FieldsSaved),
             Submit::Handoff(entry) => {
                 self.sheet("editHandoff", json!({"entryId": entry, "text": values["text"]}), Reply::FieldsSaved);
+            }
+            Submit::ResendStopped { bot, entry, submission } => {
+                let text = values["text"].as_str().unwrap_or_default();
+                // 拒发后相同内容沿用提交 ID，重新修改过的内容使用新 ID。
+                let request = submission
+                    .take()
+                    .filter(|(last, _)| last == text)
+                    .unwrap_or_else(|| (text.to_owned(), uuid::Uuid::new_v4().to_string()));
+                let (_, nonce) = submission.insert(request);
+                self.sheet(
+                    "resendStoppedMessage",
+                    json!({"botId":bot,"entryId":entry,"text":text,"clientNonce":nonce}),
+                    Reply::StoppedMessageResent { entry: entry.clone(), nonce: nonce.clone() },
+                );
             }
             Submit::GroupHandoff { delivery, revision } => {
                 self.sheet(
@@ -221,6 +240,16 @@ pub fn handoff_fields(entry: &Entry) -> Fields {
             "Your next message starts a fresh conversation that begins with this. ⇧↵ new line, ↵ saves."
         },
     )
+}
+
+/// 复用多行编辑表单，输入文本独立于底部草稿；回车提交，Esc 取消。
+pub fn resend_fields(bot: &str, entry: &Entry) -> Fields {
+    let submit = Submit::ResendStopped { bot: bot.to_owned(), entry: entry.id.clone(), submission: None };
+    let mut fields = handoff_input(entry.text(), submit, "⇧↵ new line · ↵ send again · Esc cancel");
+    fields.title = "Edit message".into();
+    fields.inputs[0].label = "Message".into();
+    fields.inputs[0].required = entry.attachments().is_empty();
+    fields
 }
 
 /// 独立群在编辑面板内确认，原派工收到完整摘要。
