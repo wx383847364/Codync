@@ -384,6 +384,14 @@ extension BotStore {
         return group
     }
 
+    /// 将副本加入来源电脑的名单并打开聊天，断线恢复时不重放创建请求。
+    public func duplicateBot(_ botId: String) {
+        // 仅在 Host 返回新身份后导航。
+        perform { client in
+            self.selection = self.putHostBot(try await client.duplicateBot(botId)).id
+        }
+    }
+
     /// 将新群加入当前电脑的名单并发出导航选择，失败由现有提示呈现。
     public func createGroupSession(_ botId: String) {
         // 创建可能已经提交，连接恢复时不能重放请求。

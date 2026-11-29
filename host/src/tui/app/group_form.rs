@@ -19,7 +19,7 @@ impl App {
             return;
         }
         if !self.group_member_picker {
-            self.call("createGroupSession", json!({"botId":id}), After::GroupSessionCreated);
+            self.call("createGroupSession", json!({"botId":id}), After::BotCreated);
             return;
         }
         let Some(source) = self.bots.get(&id) else { return };

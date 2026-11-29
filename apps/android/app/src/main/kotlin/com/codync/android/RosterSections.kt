@@ -63,11 +63,15 @@ internal fun menuSections(bots: List<Bot>): List<String> = sectionNames(bots.fil
 /** The first host version that keeps sections (`section` on bots, `renameSection`). */
 private const val SECTIONS_HOST = "2.32.0"
 
-/** 根据当前群所属 Host 公布的能力显示独立会话入口。 */
 /** 新版 Host 支持复制角色和按需回查阶段资料。 */
 internal val AppState.supportsTaskGroupContexts: Boolean
     get() = hello?.get("taskGroupContexts")?.jsonPrimitive?.booleanOrNull == true
 
+/** 仅在来源电脑支持复制时显示入口。 */
+internal val AppState.supportsBotDuplication: Boolean
+    get() = hello?.get("duplicateBot")?.jsonPrimitive?.booleanOrNull == true
+
+/** 根据当前群所属 Host 公布的能力显示独立会话入口。 */
 internal val AppState.supportsGroupSessions: Boolean
     get() = hello?.get("groupSessions")?.jsonPrimitive?.booleanOrNull == true
 

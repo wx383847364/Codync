@@ -283,6 +283,7 @@ impl App {
                 self.workspace_search = None;
                 self.slash_typed();
                 self.custom_icons = v["icons"].is_object();
+                self.duplicate_bot = v["duplicateBot"] == true;
                 self.group_sessions = v["groupSessions"] == true;
                 self.group_member_picker = v["groupMemberPicker"] == true;
                 self.optional_stage_setup = v["optionalStageSetup"] == true;
@@ -382,7 +383,7 @@ impl App {
                 }
                 self.receive_saved_bot(&v["bot"], created);
             }
-            After::GroupSessionCreated => self.receive_saved_bot(&v["bot"], true),
+            After::BotCreated => self.receive_saved_bot(&v["bot"], true),
             After::StageGroupCreated => self.receive_stage_group(&v),
             After::StageDetails { room, saved } => self.receive_stage_details(&room, v, saved),
             After::GroupContexts(room) => {

@@ -236,6 +236,7 @@ public enum SetupStep: String, Codable, Sendable {
 
 public struct Hello: Codable, Sendable {
     /// Host 支持创建具有独立模型会话的群。
+    public var duplicateBot: Bool?
     public var groupSessions: Bool?
     public var stageGroups: Bool?
     public var purgeGroup: Bool?

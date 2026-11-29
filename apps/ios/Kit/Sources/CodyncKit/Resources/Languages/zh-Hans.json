@@ -124,6 +124,7 @@
   "Done": "完成",
   "Each bot runs on its own computer. Sign in to see the computers in your account.": "每个 Bot 都在自己的电脑上运行。登录后可以看到账户里的电脑。",
   "Edit": "编辑",
+  "Duplicate bot": "复制机器人",
   "Create new group session": "创建群的新会话",
   "Create next stage group": "创建下一阶段任务群",
   "Custom launch commands cannot be copied. Choose a standard agent role.": "无法复制自定义启动命令，请选择使用标准代理的角色。",

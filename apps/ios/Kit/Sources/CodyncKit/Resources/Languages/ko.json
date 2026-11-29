@@ -147,6 +147,7 @@
   "Done": "완료",
   "Each bot runs on its own computer. Sign in to see the computers in your account.": "각 봇은 자체 컴퓨터에서 실행됩니다. 계정에 있는 컴퓨터를 보려면 로그인하세요.",
   "Edit": "편집",
+  "Duplicate bot": "봇 복제",
   "Create new group session": "새 그룹 세션 만들기",
   "Create next stage group": "다음 단계 그룹 만들기",
   "Custom launch commands cannot be copied. Choose a standard agent role.": "사용자 지정 실행 명령은 복사할 수 없습니다. 표준 에이전트 역할을 선택하세요.",

@@ -10,7 +10,12 @@ use super::{
 };
 
 impl App {
-    /// 会话群操作只在当前选中群时显示。
+    /// 返回支持复制且当前选中的单个机器人。
+    fn duplicate_source(&self) -> Option<&str> {
+        self.selected.as_deref().filter(|id| self.duplicate_bot && self.bots.get(*id).is_some_and(|bot| !bot.group))
+    }
+
+    /// 根据当前选中会话和 Host 能力筛选操作。
     pub fn goto_items(&self, g: &Goto) -> Vec<GotoItem> {
         let q = g.query.text.trim();
         let want = FILTERS[g.filter].1;
@@ -34,7 +39,8 @@ impl App {
             items.extend(
                 ACTIONS
                     .iter()
-                    // 操作作用于当前聊天中的群，普通机器人没有该入口。
+                    // 群操作和机器人复制分别按当前聊天类型显示。
+                    .filter(|(_, _, action)| *action != Action::DuplicateBot || self.duplicate_source().is_some())
                     .filter(|(_, _, action)| *action != Action::NewGroupSession || self.selected_group_id().is_some())
                     .filter(|(_, _, action)| *action != Action::NewStageGroup || self.stage_source().is_some())
                     .filter(|(_, _, action)| {
@@ -54,6 +60,11 @@ impl App {
     fn run_action(&mut self, a: Action) {
         match a {
             Action::NewBot => self.new_bot(),
+            Action::DuplicateBot => {
+                if let Some(id) = self.duplicate_source() {
+                    self.call("duplicateBot", json!({"botId":id}), After::BotCreated);
+                }
+            }
             Action::NewGroup => self.new_group(),
             Action::NewGroupSession => self.create_group_session(),
             Action::NewStageGroup => self.open_stage_group(),

@@ -249,6 +249,9 @@ public final class BotStore {
         hostVersion.map { !AppVersion.isBelow($0.version, Self.sectionsHost) } ?? false
     }
 
+    /// 只向支持复制的电脑展示机器人复制入口。
+    public var supportsBotDuplication: Bool { hello?.duplicateBot == true }
+
     /// 旧 Host 不支持独立群会话，群菜单只在已确认支持时显示该操作。
     public var supportsGroupSessions: Bool {
         hello?.groupSessions == true

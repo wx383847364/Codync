@@ -1,0 +1,55 @@
+# 与同一沙箱配对后，复用 queue.js 创建已有消息的来源机器人。
+# 需要 HOST_PORT、HOST_TOKEN 和 STEER_AGENT，和 queue.yaml 相同。
+appId: com.pokai.Codync.ios.dev
+tags:
+  - duplicate-bot
+onFlowComplete:
+  - runScript:
+      file: queue.js
+      env:
+        CLEANUP: "true"
+---
+- runScript: queue.js
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - launchApp:
+          appId: com.pokai.Codync.ios.dev
+          arguments:
+            "-reviewInvitationOff": true
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - launchApp:
+          appId: com.pokai.Codync.android.dev
+- extendedWaitUntil:
+    visible: '(${output.bot.name}|Continue without an account)'
+    timeout: 30000
+- runFlow:
+    when:
+      visible: "Continue without an account"
+    commands:
+      - tapOn: "Continue without an account"
+- extendedWaitUntil:
+    visible: '${output.bot.name}'
+    timeout: 30000
+- longPressOn: '${output.bot.name}'
+- tapOn: "Duplicate bot"
+- assertVisible: '${output.bot.name} \(copy\), view details'
+- assertNotVisible: "^first$"
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - tapOn: "Bots"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - back
+- longPressOn: '${output.bot.name} \(copy\)'
+- tapOn: "Delete"
+- tapOn: "Delete bot and its conversation"
+- assertNotVisible: '${output.bot.name} \(copy\)'
