@@ -49,10 +49,33 @@ internal fun rosterLines(roster: List<Bot>, folded: Set<String>, order: List<Str
             val bots = sections.getValue(name)
             val header = RosterLine.Header(name, bots.size, bots.sumOf { it.unread }, moving || name in folded)
             add(header)
-            if (!header.folded) bots.forEach { add(RosterLine.Row(it)) }
+            if (!header.folded) {
+                // 项目先展示群聊，各类别内部维持原来的顺序。
+                for (bot in bots.filter { it.kind == "group" } + bots.filter { it.kind != "group" }) add(RosterLine.Row(bot))
+            }
         }
     }
 }
+
+/** 为每位成员选择唯一侧栏归属，活跃群优先，每层先取专属再取共享成员。 */
+internal fun rosterMemberParents(bots: List<Bot>): Map<String, String> = buildMap {
+    val groups = bots.filter { it.kind == "group" }.sortedWith(compareBy<Bot> { it.createdAt }.thenBy { it.id })
+    for (archived in listOf(false, true)) {
+        val candidates = groups.filter { (it.stage?.archivedAt != null) == archived }
+        for (group in candidates) {
+            for (id in group.stage?.ownedMembers ?: group.groupSessionOwnedMembers) {
+                if (id in group.members && id !in this) put(id, group.id)
+            }
+        }
+        for (group in candidates) {
+            for (id in group.members) if (id !in this) put(id, group.id)
+        }
+    }
+}
+
+/** 群成员只在其归属群下面出现，归属基于完整未折叠名单。 */
+internal fun stageRoots(bots: List<Bot>, parents: Map<String, String> = rosterMemberParents(bots)): List<Bot> =
+    bots.filter { it.kind == "group" || it.id !in parents }
 
 /** The sections [bots] are in, sorted the way the phone's language sorts ("İş" where Turkish puts it). */
 internal fun sectionNames(bots: List<Bot>): List<String> = bots.mapNotNull(Bot::section).distinct().sortedWith(Collator.getInstance())

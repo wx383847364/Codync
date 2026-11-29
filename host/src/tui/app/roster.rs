@@ -2,7 +2,7 @@
 //! sorted by name, then bots in none), and moving through it.
 
 use std::cmp::Reverse;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use icu_normalizer::DecomposingNormalizerBorrowed;
 use serde_json::json;
@@ -20,6 +20,7 @@ const LEAD_CHOICE_SINCE: &str = "2.33.0";
 pub enum RosterLine<'a> {
     /// `PINNED` above the pinned bots, `BOTS` above the bots in no section.
     Label(&'static str),
+    TreeLabel(&'static str, usize),
     /// A section's label: how many bots it holds, their unread messages (shown while folded) and the
     /// first of them, which the cursor lands on while it is folded.
     Section {
@@ -35,6 +36,7 @@ pub enum RosterLine<'a> {
         folded: bool,
         first: &'a Bot,
         count: usize,
+        unread: i64,
     },
 }
 
@@ -69,67 +71,120 @@ fn section_key(name: &str) -> (String, String, Reverse<&str>) {
 /// `roster` (in `App::roster` order) as lines; a folded section is its label alone. Without pinned
 /// bots or sections there is nothing to tell apart, so no labels.
 pub fn roster_lines<'a>(roster: &[&'a Bot], folded: &HashSet<String>) -> Vec<RosterLine<'a>> {
-    let owned: HashSet<_> = roster
-        .iter()
-        .flat_map(|bot| {
-            // 两种创建入口都把专属角色收在各自群下。
-            bot.stage
-                .as_ref()
-                .map_or(&bot.group_session_owned_members, |stage| &stage.owned_members)
-                .iter()
-                .filter(|id| bot.members.contains(id))
-        })
-        .collect();
+    let parents = member_parents(roster);
+    let unread = member_unread(roster, &parents);
     let (archives, roots): (Vec<_>, Vec<_>) = roster
         .iter()
         .copied()
-        .filter(|b| !owned.contains(&b.id))
+        .filter(|b| b.group || !parents.contains_key(b.id.as_str()))
         .partition(|b| b.stage.as_ref().is_some_and(|stage| stage.archived_at.is_some()));
     let labeled = roots.iter().any(|b| b.pinned || b.shown_section().is_some());
     let mut lines = vec![];
-    let mut group = None;
-    for &b in &roots {
-        let here = b.roster_group();
-        if labeled && group != Some(here) {
-            lines.push(match here {
-                (_, None) if b.pinned => RosterLine::Label("PINNED"),
-                (_, None) => RosterLine::Label("BOTS"),
-                (_, Some(name)) => {
-                    let members: Vec<&Bot> =
-                        roots.iter().copied().filter(|m| m.shown_section() == Some(name)).collect();
-                    RosterLine::Section {
-                        name,
-                        bots: members.len(),
-                        unread: members.iter().map(|m| m.unread).sum(),
-                        folded: folded.contains(name),
-                        first: b,
-                    }
+    for siblings in roots.chunk_by(|a, b| a.roster_group() == b.roster_group()) {
+        let first = siblings[0];
+        let section = first.shown_section();
+        let is_folded = section.is_some_and(|name| folded.contains(name));
+        if labeled {
+            lines.push(if let Some(name) = section {
+                RosterLine::Section {
+                    name,
+                    bots: siblings.len(),
+                    unread: siblings.iter().map(|b| b.unread + unread.get(b.id.as_str()).copied().unwrap_or(0)).sum(),
+                    folded: is_folded,
+                    first,
                 }
+            } else {
+                RosterLine::Label(if first.pinned { "PINNED" } else { "BOTS" })
             });
         }
-        group = Some(here);
-        if !here.1.is_some_and(|name| folded.contains(name)) {
-            stage_lines(&mut lines, b, roster, folded);
+        if is_folded {
+            continue;
+        }
+        if section.is_some() {
+            // 命名项目中群与未入群机器人各成一枝，类别内保留拖动顺序。
+            for (group, title) in [(true, "Group chats"), (false, "Ungrouped bots")] {
+                let count = siblings.iter().filter(|b| b.group == group).count();
+                if count == 0 {
+                    continue;
+                }
+                lines.push(RosterLine::TreeLabel(title, count));
+                for &b in siblings.iter().filter(|b| b.group == group) {
+                    stage_lines(&mut lines, b, roster, folded, &parents);
+                }
+            }
+        } else {
+            for &b in siblings {
+                stage_lines(&mut lines, b, roster, folded, &parents);
+            }
         }
     }
     if let Some(&first) = archives.first() {
         let is_folded = !folded.contains("\0stage:archives");
-        lines.push(RosterLine::Archives { folded: is_folded, first, count: archives.len() });
+        lines.push(RosterLine::Archives {
+            folded: is_folded,
+            first,
+            count: archives.len(),
+            unread: archives.iter().map(|b| b.unread + unread.get(b.id.as_str()).copied().unwrap_or(0)).sum(),
+        });
         if !is_folded {
             for b in archives {
-                stage_lines(&mut lines, b, roster, folded);
+                stage_lines(&mut lines, b, roster, folded, &parents);
             }
         }
     }
     lines
 }
 
-/// 阶段展开后显示当前成员；只在展开时增加可导航的行。
-fn stage_lines<'a>(lines: &mut Vec<RosterLine<'a>>, group: &'a Bot, roster: &[&'a Bot], expanded: &HashSet<String>) {
+/// 选择唯一的侧栏群；活跃群优先，之后按专属关系及创建顺序决定。
+pub(in crate::tui) fn member_parents<'a>(roster: &[&'a Bot]) -> HashMap<&'a str, &'a str> {
+    let mut groups: Vec<_> = roster.iter().copied().filter(|bot| bot.group).collect();
+    groups.sort_by_key(|bot| (bot.created_at, bot.id.as_str()));
+    let mut parents = HashMap::new();
+    for archived in [false, true] {
+        let candidates = groups
+            .iter()
+            .copied()
+            .filter(|bot| bot.stage.as_ref().is_some_and(|stage| stage.archived_at.is_some()) == archived);
+        for group in candidates.clone() {
+            let owned = group.stage.as_ref().map_or(&group.group_session_owned_members, |stage| &stage.owned_members);
+            for id in owned.iter().filter(|id| group.members.contains(id)) {
+                parents.entry(id.as_str()).or_insert(group.id.as_str());
+            }
+        }
+        for group in candidates {
+            for id in &group.members {
+                parents.entry(id.as_str()).or_insert(group.id.as_str());
+            }
+        }
+    }
+    parents
+}
+
+/// 统计分配到各群的成员私聊未读，供折叠项目及群的提示使用。
+pub(in crate::tui) fn member_unread<'a>(roster: &[&Bot], parents: &HashMap<&str, &'a str>) -> HashMap<&'a str, i64> {
+    let mut unread = HashMap::new();
+    for member in roster {
+        if let Some(parent) = parents.get(member.id.as_str()) {
+            *unread.entry(*parent).or_insert(0) += member.unread;
+        }
+    }
+    unread
+}
+
+/// 展开群才显示归到该群的成员，保留原名单里的顺序。
+fn stage_lines<'a>(
+    lines: &mut Vec<RosterLine<'a>>,
+    group: &'a Bot,
+    roster: &[&'a Bot],
+    expanded: &HashSet<String>,
+    parents: &HashMap<&str, &str>,
+) {
     lines.push(RosterLine::Bot(group));
     if group.group && expanded.contains(&format!("\0stage:{}", group.id)) {
         for id in &group.members {
-            if let Some(member) = roster.iter().find(|bot| &bot.id == id) {
+            if parents.get(id.as_str()).copied() == Some(group.id.as_str())
+                && let Some(member) = roster.iter().find(|bot| &bot.id == id)
+            {
                 lines.push(RosterLine::StageMember(member, group.group_leader() == Some(id.as_str())));
             }
         }
@@ -165,7 +220,7 @@ impl RosterLine<'_> {
             Self::Section { name, .. } => Some(Click::Section((*name).to_owned())),
             Self::Bot(b) | Self::StageMember(b, _) => Some(Click::Bot(b.id.clone())),
             Self::Archives { .. } => Some(Click::Section("\0stage:archives".into())),
-            Self::Label(_) => None,
+            Self::Label(_) | Self::TreeLabel(..) => None,
         }
     }
 }
@@ -243,6 +298,11 @@ impl App {
     /// `z`: folds the section under the cursor, or unfolds it.
     pub(super) fn toggle_section(&mut self) {
         let Some(bot) = self.bot() else { return };
+        // 折叠项目的键盘停靠点可能是群，先展开项目才能操作其中的群。
+        if let Some(name) = bot.shown_section().filter(|name| self.folded.contains(*name)).map(str::to_owned) {
+            self.toggle_fold(&name);
+            return;
+        }
         if bot.group {
             let archived = bot.stage.as_ref().is_some_and(|stage| stage.archived_at.is_some());
             let key = if archived && !self.folded.contains("\0stage:archives") {
@@ -274,7 +334,12 @@ impl App {
         if self.folded.contains(name) {
             return;
         }
-        if let Some(id) = self.roster().iter().find(|b| b.shown_section() == Some(name)).map(|b| b.id.clone()) {
+        let roster = self.roster();
+        // 展开项目后聚焦第一条可见根行。
+        if let Some(id) = roster_lines(&roster, &self.folded).iter().find_map(|line| match line {
+            RosterLine::Bot(bot) if bot.shown_section() == Some(name) => Some(bot.id.clone()),
+            _ => None,
+        }) {
             self.select(&id);
         }
     }
@@ -363,12 +428,15 @@ mod tests {
     fn shown(app: &App) -> Vec<String> {
         roster_lines(&app.roster(), &app.folded)
             .iter()
-            .map(|line| match line {
-                RosterLine::Label(l) => (*l).to_owned(),
-                RosterLine::Section { name, bots, folded: false, .. } => format!("▾ {name} ({bots})"),
-                RosterLine::Section { name, bots, unread, .. } => format!("▸ {name} ({bots}) {unread}"),
-                RosterLine::Bot(b) | RosterLine::StageMember(b, _) => b.id.clone(),
-                RosterLine::Archives { count, .. } => format!("Archived stages ({count})"),
+            .filter_map(|line| {
+                Some(match line {
+                    RosterLine::Label(l) => (*l).to_owned(),
+                    RosterLine::TreeLabel(..) => return None,
+                    RosterLine::Section { name, bots, folded: false, .. } => format!("▾ {name} ({bots})"),
+                    RosterLine::Section { name, bots, unread, .. } => format!("▸ {name} ({bots}) {unread}"),
+                    RosterLine::Bot(b) | RosterLine::StageMember(b, _) => b.id.clone(),
+                    RosterLine::Archives { count, .. } => format!("Archived stages ({count})"),
+                })
             })
             .collect()
     }

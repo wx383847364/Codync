@@ -45,6 +45,9 @@ test('member activity, managed disk usage, and old session deletion', async () =
     expect(ownUsage.directory).toBe(bot.cwd)
     expect(ownUsage.bytes).toBeGreaterThanOrEqual(65536)
     expect(ownUsage.bytes).toBe(groupUsage.members[0]?.bytes)
+    // 成员的私聊从归属群下打开，再继续验证会话历史。
+    const sourceGroup = page.locator(`[data-roster-row$="/${room.id}"]`).locator('..')
+    await sourceGroup.getByRole('button', { name: 'Expand stage members' }).click()
     await page.getByRole('button', { name: `${name}, Custom agent`, exact: true }).click()
     if (!(await page.getByText('Disk usage', { exact: true }).isVisible())) await page.locator('.title-pill').click()
     const disk = page.locator('.details-group-usage-card', { hasText: 'Disk usage' })

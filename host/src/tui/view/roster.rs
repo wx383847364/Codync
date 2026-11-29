@@ -5,7 +5,9 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 
-use super::super::app::{App, Bot, Click, Focus, Mark, RosterLine, Status, cursor_line, roster_lines, stops};
+use super::super::app::{
+    App, Bot, Click, Focus, Mark, RosterLine, Status, cursor_line, member_parents, member_unread, roster_lines, stops,
+};
 use super::super::l10n::tr;
 use super::super::md::{self, truncate, width as w};
 use super::buffer::{fill, hline, put, put_line, restyle, rput, u};
@@ -54,6 +56,7 @@ pub(super) fn roster(buf: &mut Buffer, r: Rect, app: &mut App, narrow: bool) {
     // Lines: a label takes one row, a bot two and a gap.
     let shown: Vec<&Bot> = bots.iter().collect();
     let lines = roster_lines(&shown, &app.folded);
+    let unread = member_unread(&shown, &member_parents(&shown));
     let mut rows: Vec<u16> = vec![];
     let mut y = 0u16;
     for line in &lines {
@@ -77,11 +80,22 @@ pub(super) fn roster(buf: &mut Buffer, r: Rect, app: &mut App, narrow: bool) {
             RosterLine::Label(l) => {
                 put(buf, x0 + 1, yy, wd, l, t.dim.add_modifier(Modifier::BOLD));
             }
+            RosterLine::TreeLabel(title, count) => {
+                put(buf, x0 + 1, yy, wd.saturating_sub(1), &format!("├─ {} {count}", tr(title)), t.dim);
+            }
             RosterLine::Section { name, bots: count, unread, folded, .. } => {
                 section_row(buf, Rect::new(x0, yy, wd, 1), cursor_bar, name, *count, *unread, *folded);
             }
-            RosterLine::Archives { count, folded, .. } => {
-                section_row(buf, Rect::new(x0, yy, wd, 1), cursor_bar, &tr("Archived stages"), *count, 0, *folded);
+            RosterLine::Archives { count, folded, unread, .. } => {
+                section_row(
+                    buf,
+                    Rect::new(x0, yy, wd, 1),
+                    cursor_bar,
+                    &tr("Archived stages"),
+                    *count,
+                    *unread,
+                    *folded,
+                );
             }
             RosterLine::StageMember(b, lead) => {
                 bot_row(buf, Rect::new(x0 + 2, yy, wd.saturating_sub(2), 2), app, b, cursor_bar);
@@ -90,10 +104,22 @@ pub(super) fn roster(buf: &mut Buffer, r: Rect, app: &mut App, narrow: bool) {
                 }
             }
             RosterLine::Bot(b) => {
-                bot_row(buf, Rect::new(x0, yy, wd, 2), app, b, cursor_bar);
+                // 命名分组下连线和缩进表示项目归属，群折叠点击区跟随行一起移动。
+                let inset = if b.shown_section().is_some() { 2 } else { 0 };
+                if inset > 0 {
+                    put(buf, x0 + 1, yy, 1, "│", t.dim);
+                    put(buf, x0 + 1, yy + 1, 1, "│", t.dim);
+                }
+                let x0 = x0 + inset;
+                let key = format!("\0stage:{}", b.id);
+                let expanded = app.folded.contains(&key);
+                let mut displayed = (*b).clone();
+                if b.group && !expanded {
+                    displayed.unread += unread.get(b.id.as_str()).copied().unwrap_or(0);
+                }
+                bot_row(buf, Rect::new(x0, yy, wd.saturating_sub(inset), 2), app, &displayed, cursor_bar);
                 if b.group {
-                    let key = format!("\0stage:{}", b.id);
-                    put(buf, x0 + 1, yy, 1, if app.folded.contains(&key) { "▾" } else { "▸" }, t.dim);
+                    put(buf, x0 + 1, yy, 1, if expanded { "▾" } else { "▸" }, t.dim);
                     app.hits.clicks.push((Rect::new(x0 + 1, yy, 1, 1), Click::Section(key)));
                 }
             }
@@ -201,6 +227,7 @@ pub(super) fn compact_roster(buf: &mut Buffer, r: Rect, app: &mut App) {
     let bots: Vec<Bot> = app.roster().into_iter().cloned().collect();
     let shown: Vec<&Bot> = bots.iter().collect();
     let lines = roster_lines(&shown, &app.folded);
+    let member_unread = member_unread(&shown, &member_parents(&shown));
     let cursor = cursor_line(&lines, app.bot());
     let cells = stops(&lines);
     let at = cells.iter().position(|&(i, _)| Some(i) == cursor).unwrap_or(0);
@@ -226,15 +253,25 @@ pub(super) fn compact_roster(buf: &mut Buffer, r: Rect, app: &mut App) {
             }
             RosterLine::Bot(b) | RosterLine::StageMember(b, _) => {
                 put_line(buf, r.x + 1, y, 2, &avatar(app, b));
-                let (g, gs) = glyph(app, b.mark());
+                let mut mark = b.mark();
+                if mark == Mark::Idle
+                    && b.group
+                    && !app.folded.contains(&format!("\0stage:{}", b.id))
+                    && member_unread.get(b.id.as_str()).is_some_and(|count| *count > 0)
+                {
+                    mark = Mark::Unread;
+                }
+                let (g, gs) = glyph(app, mark);
                 put(buf, r.x + 3, y, 1, g, gs);
                 if b.lead && y + 1 < r.bottom() {
                     put(buf, r.x + 2, y + 1, 1, "★", t.amber);
                     app.hits.clicks.push((Rect::new(r.x + 2, y + 1, 1, 1), Click::LeadAgent));
                 }
             }
-            RosterLine::Archives { count, .. } => compact_section(buf, row, *count, None),
-            RosterLine::Label(_) => {}
+            RosterLine::Archives { count, unread, .. } => {
+                compact_section(buf, row, *count, (*unread > 0).then(|| glyph(app, Mark::Unread)));
+            }
+            RosterLine::Label(_) | RosterLine::TreeLabel(..) => {}
         }
     }
 }

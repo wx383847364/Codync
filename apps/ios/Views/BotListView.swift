@@ -123,12 +123,21 @@ struct BotListView: View {
     private func sectionLines(_ store: BotStore) -> [RosterLine] {
         let id = store.computer.id
         let all = accounts.roster.filter { $0.ref.computerId == id }
-        let owned = Set(all.flatMap { item in
-            (item.bot.stage?.ownedMembers ?? item.bot.groupSessionOwnedMembers ?? []).filter { item.bot.members.contains($0) }
-        })
-        let items = all.filter { !owned.contains($0.bot.id) && $0.bot.stage?.archivedAt == nil }
+        let parents = RosterSection.memberParents(in: all.map(\.bot))
+        let roots = all.filter { ($0.bot.isGroup || parents[$0.bot.id] == nil) && $0.bot.stage?.archivedAt == nil }
+        // 项目中群聊先于未入群机器人，各类内部维持原有拖动顺序。
+        let items = roots.filter { $0.bot.pinned } + roots.filter { !$0.bot.pinned && $0.bot.isGroup }
+            + roots.filter { !$0.bot.pinned && !$0.bot.isGroup }
         let archives = Dictionary(grouping: all.filter { $0.bot.stage?.archivedAt != nil }) { $0.bot.section ?? "" }
-        let active = RosterSection.lines(items, folded: foldedSections, order: sectionOrder.saved(on: id)) { $0.bot }.map { line -> RosterLine in
+        let unread = all.reduce(into: [String: Int]()) { counts, item in
+            // 项目折叠时，成员私聊未读仍计入其归属项目。
+            if let parent = parents[item.bot.id] { counts[parent, default: 0] += item.bot.unread }
+        }
+        let active = RosterSection.lines(items, folded: foldedSections, order: sectionOrder.saved(on: id)) { item in
+            var bot = item.bot
+            bot.unread += unread[bot.id, default: 0]
+            return bot
+        }.map { line -> RosterLine in
             switch line {
             case let .header(section): .section(section, id, store)
             case .label: .label(id)
@@ -144,6 +153,13 @@ struct BotListView: View {
     var body: some View {
         let roster = accounts.roster.filter { shownIDs.contains($0.ref.computerId) }
         let lines = self.lines
+        let parents = Dictionary(uniqueKeysWithValues: shownStores.map { store in
+            (store.computer.id, RosterSection.memberParents(in: store.roster))
+        })
+        let branches = Dictionary(grouping: lines.compactMap { line -> RosterItem? in
+            guard case let .bot(item, _) = line, item.projectBranch != nil else { return nil }
+            return item
+        }) { $0.projectBranch ?? "" }
         let movingComputer = lines.contains { $0.id == lifted && $0.computerId != nil }
         let movingSection = lines.first { $0.id == lifted }?.sectionComputer
         List {
@@ -176,13 +192,29 @@ struct BotListView: View {
                         }
                     case let .archived(name, computer, groups, store):
                         if !movingComputer && movingSection != computer {
-                            archiveRows(name, computer: computer, groups: groups, store: store)
+                            archiveRows(name, computer: computer, groups: groups, store: store, parents: parents[computer] ?? [:])
                         }
                     case let .bot(item, store):
                         // A dragged heading folds every computer's bots into their headings. Each
                         // row stays, empty: taking it out would move the lifted heading's place in
                         // the list, and the system then drops the drag.
-                        if movingComputer || movingSection == item.ref.computerId { Color.clear.frame(height: 0) } else { stageRow(item, store: store) }
+                        if movingComputer || movingSection == item.ref.computerId {
+                            Color.clear.frame(height: 0)
+                        } else if let key = item.projectBranch, let branch = branches[key] {
+                            VStack(alignment: .leading, spacing: 0) {
+                                if branch.first?.bot.id == item.bot.id {
+                                    Text("\(L10n.tr(item.bot.isGroup ? "Group chats" : "Ungrouped bots"))  \(branch.count)")
+                                        .font(.caption.weight(.semibold)).foregroundStyle(Palette.secondary)
+                                        .padding(.vertical, 5)
+                                }
+                                stageRow(item, store: store, parents: parents[item.ref.computerId] ?? [:])
+                            }
+                            .padding(.leading, 13)
+                            .overlay(alignment: .leading) { Palette.border.frame(width: 1).allowsHitTesting(false) }
+                            .padding(.leading, 9)
+                        } else {
+                            stageRow(item, store: store, parents: parents[item.ref.computerId] ?? [:])
+                        }
                     }
                 }
                 .onMove(perform: moveLines)
@@ -377,31 +409,40 @@ struct BotListView: View {
     }
 
     /// 归档阶段单独折叠，点击群仍可查看历史。
-    private func archiveRows(_ name: String, computer: ComputerID, groups: [RosterItem], store: BotStore) -> some View {
+    private func archiveRows(_ name: String, computer: ComputerID, groups: [RosterItem], store: BotStore, parents: [String: String]) -> some View {
         let key = "\(computer):\(name)"
         let expanded = expandedArchives.contains(key)
+        let unread = groups.reduce(0) { count, group in
+            count + group.bot.unread + store.members(of: group.bot).filter {
+                !$0.hidden && parents[$0.id] == group.bot.id
+            }.reduce(0) { $0 + $1.unread }
+        }
         return VStack(alignment: .leading, spacing: 2) {
             Button {
                 withAnimation(Motion.reduced(Motion.layout, reduceMotion)) {
                     if expanded { expandedArchives.remove(key) } else { expandedArchives.insert(key) }
                 }
             } label: {
-                Label(name.isEmpty ? L10n.tr("Archived stages") : "\(L10n.tr("Archived stages")) · \(name)",
-                      systemImage: expanded ? "chevron.down" : "chevron.right")
-                    .font(.caption.weight(.semibold)).foregroundStyle(Palette.secondary)
+                HStack {
+                    Label(name.isEmpty ? L10n.tr("Archived stages") : "\(L10n.tr("Archived stages")) · \(name)",
+                          systemImage: expanded ? "chevron.down" : "chevron.right")
+                        .font(.caption.weight(.semibold)).foregroundStyle(Palette.secondary)
+                    if !expanded && unread > 0 { UnreadBadge(count: unread) }
+                }
             }
             .buttonStyle(.plain)
             .padding(.vertical, 8)
             if expanded {
-                ForEach(groups, id: \.bot.id) { item in stageRow(item, store: store) }
+                ForEach(groups, id: \.bot.id) { item in stageRow(item, store: store, parents: parents) }
             }
         }
     }
 
     /// 群行和折叠按钮分开，阶段机器人可从其群中打开。
-    @ViewBuilder private func stageRow(_ item: RosterItem, store: BotStore) -> some View {
+    @ViewBuilder private func stageRow(_ item: RosterItem, store: BotStore, parents: [String: String]) -> some View {
         if item.bot.isGroup {
             let expanded = expandedStages.contains(item.ref)
+            let members = store.members(of: item.bot).filter { !$0.hidden && parents[$0.id] == item.bot.id }
             VStack(spacing: 0) {
                 HStack(spacing: 5) {
                     Button {
@@ -414,33 +455,28 @@ struct BotListView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(L10n.tr(expanded ? "Collapse stage members" : "Expand stage members"))
-                    row(item, store: store)
+                    row(item, store: store, memberUnread: expanded ? 0 : members.reduce(0) { $0 + $1.unread })
                 }
                 if expanded {
-                    ForEach(store.members(of: item.bot).filter { !$0.hidden }, id: \.id) { member in
-                        Button {
-                            accounts.selection = BotReference(accountId: item.ref.accountId, computerId: item.ref.computerId, botId: member.id)
-                        } label: {
-                            HStack {
-                                BotRow(bot: member).environment(store)
-                                if member.id == (item.bot.stage?.leaderId ?? item.bot.groupLeaderId) {
-                                    Text(L10n.tr("Lead")).font(.caption).foregroundStyle(Palette.secondary)
-                                }
+                    ForEach(members, id: \.id) { member in
+                        HStack {
+                            // 群中是成员的唯一侧栏入口，提供完整的机器人操作。
+                            row(item.memberItem(for: member), store: store, nested: true)
+                            if member.id == (item.bot.stage?.leaderId ?? item.bot.groupLeaderId) {
+                                Text(L10n.tr("Lead")).font(.caption).foregroundStyle(Palette.secondary)
                             }
                         }
-                        .buttonStyle(.plain)
-                        .contextActions {
-                            // 群内成员同样可以复制成独立机器人。
-                            duplicateAction(member, store: store).map { [$0] } ?? []
-                        }
                     }
-                    .padding(.leading, 25)
+                    .padding(.leading, 9)
+                    .overlay(alignment: .leading) { Palette.border.frame(width: 1).allowsHitTesting(false) }
+                    .padding(.leading, 17)
                 }
             }
         } else { row(item, store: store) }
     }
 
-    private func row(_ item: RosterItem, store: BotStore) -> some View {
+    /// 渲染普通行或群成员，成员排序由所在群的名单决定。
+    private func row(_ item: RosterItem, store: BotStore, nested: Bool = false, memberUnread: Int = 0) -> some View {
         let bot = item.bot
         let line = RosterLine.bot(item, store)
         let card = RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -448,8 +484,11 @@ struct BotListView: View {
         let agent = agentLogos && !bot.isGroup && store.mixesAgents ? bot.runningAgent : nil
         let name = agent.map { "\(bot.name), \(store.backendName($0))" } ?? bot.name
         // A plain button instead of a NavigationLink: same push, no chevron.
+        // 只影响行上显示的未读，菜单仍针对这条对话本身。
+        var displayed = bot
+        displayed.unread += memberUnread
         return Button { accounts.selection = item.ref } label: {
-            BotRow(bot: bot, agent: agent)
+            BotRow(bot: displayed, agent: agent, inTree: nested || item.projectBranch != nil)
                 .environment(store)
         }
         .buttonStyle(.plain)
@@ -458,11 +497,13 @@ struct BotListView: View {
         .background(lifted == line.id ? Palette.surface : .clear, in: card)
         .contentShape([.dragPreview, .contextMenuPreview], card)
         .padding(.horizontal, -8)
-        .itemProvider { bot.stage?.archivedAt == nil ? lift(line) : NSItemProvider() }
+        .itemProvider { !nested && bot.stage?.archivedAt == nil ? lift(line) : NSItemProvider() }
         .accessibilityLabel(accounts.computers.count > 1 ? "\(name), on \(store.hostName)" : name)
         .accessibilityActions {
-            Button(L10n.tr("Move up")) { withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { store.move(bot.id, by: -1) } }
-            Button(L10n.tr("Move down")) { withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { store.move(bot.id, by: 1) } }
+            if !nested {
+                Button(L10n.tr("Move up")) { withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { store.move(bot.id, by: -1) } }
+                Button(L10n.tr("Move down")) { withAnimation(Motion.reduced(Motion.layout, reduceMotion)) { store.move(bot.id, by: 1) } }
+            }
         }
         // 群的新会话操作沿用该行所属的电脑与菜单。
         .contextActions {

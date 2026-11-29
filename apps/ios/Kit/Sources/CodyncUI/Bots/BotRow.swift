@@ -5,11 +5,14 @@ public struct BotRow: View {
     let bot: Bot
     /// The agent whose logo marks the avatar, if any.
     let agent: String?
+    let inTree: Bool
     @Environment(BotStore.self) private var model
 
-    public init(bot: Bot, agent: String? = nil) {
+    /// 初始化机器人行，项目树已通过缩进表达归属。
+    public init(bot: Bot, agent: String? = nil, inTree: Bool = false) {
         self.bot = bot
         self.agent = agent
+        self.inTree = inTree
     }
 
     private let avatar: CGFloat = 46
@@ -33,7 +36,7 @@ public struct BotRow: View {
                         .font(.body.weight(.semibold))
                         .foregroundStyle(Palette.text)
                         .lineLimit(1)
-                    if !bot.isGroup, let affiliation = owner?.name ?? bot.section ?? (bot.managedWorkspace ? nil : bot.folderName) {
+                    if !inTree, !bot.isGroup, let affiliation = owner?.name ?? bot.section ?? (bot.managedWorkspace ? nil : bot.folderName) {
                         Text(affiliation).font(.caption2).foregroundStyle(Palette.tertiary).lineLimit(1)
                     }
                     if model.screen?.agentBot == bot.id {

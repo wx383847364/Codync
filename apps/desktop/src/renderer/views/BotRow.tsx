@@ -11,12 +11,12 @@ import { useTr } from '../lib/use-language'
 import type { BotStore } from '../store/bot-store'
 
 /** A roster row: avatar with status, name, and the live activity or last message (Grok Bot's desktop sidebar).
- * `agent` is the one whose logo marks the avatar, if any. */
-export const BotRow = memo(function BotRow({ bot, store, compact, usingComputer, members, agent }: { bot: Bot; store: BotStore; compact: boolean; usingComputer: boolean; members: Bot[]; agent: string | null }) {
+ * 树中的行已通过缩进显示归属。 */
+export const BotRow = memo(function BotRow({ bot, store, compact, usingComputer, members, agent, inTree = false }: { inTree?: boolean; bot: Bot; store: BotStore; compact: boolean; usingComputer: boolean; members: Bot[]; agent: string | null }) {
   // The cached roster paints before hello names the agents. Follow the store so that arrival replaces "Custom agent".
   useModel(store)
-  const stage = [...store.bots.values()].find((group) => (group.stage?.ownedMembers ?? group.groupSessionOwnedMembers)?.includes(bot.id) && group.members.includes(bot.id))
-  const affiliation = !isGroup(bot) ? stage?.name ?? bot.section ?? (!bot.managedWorkspace ? folderName(bot) : undefined) : undefined
+  const stage = inTree ? undefined : [...store.bots.values()].find((group) => (group.stage?.ownedMembers ?? group.groupSessionOwnedMembers)?.includes(bot.id) && group.members.includes(bot.id))
+  const affiliation = !inTree && !isGroup(bot) ? stage?.name ?? bot.section ?? (!bot.managedWorkspace ? folderName(bot) : undefined) : undefined
   return (
     <HStack gap={compact ? 0 : 10} justify={compact ? 'center' : 'flex-start'} className="bot-row">
       <AvatarWithStatus bot={bot} members={members} size={30} agent={agent ? store.agentRegistry(agent) : null} />

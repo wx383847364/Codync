@@ -135,7 +135,10 @@ button.roster-label { cursor: grab; }
 .stage-roster-heading .roster-row, .stage-member .roster-row { flex: 1; min-width: 0; }
 .stage-roster-control { display: grid; place-items: center; flex: 0 0 24px; min-height: 32px; color: var(--secondary); }
 .stage-roster-members { margin-left: 17px; padding-left: 9px; border-left: 1px solid var(--border); }
-.stage-project-label { color: var(--secondary); font-size: 12px; margin: 9px 9px 3px; }
+.project-roster-tree { margin: 3px 0 7px 12px; padding-left: 12px; border-left: 1px solid var(--border); }
+.stage-project-label { position: relative; color: var(--secondary); font-size: var(--text-caption); font-weight: 600; padding: 7px 0 4px 4px; }
+.stage-project-label span { margin-inline-start: 5px; color: var(--tertiary); font-variant-numeric: tabular-nums; }
+.project-roster-tree > .stage-project-label::before { content: ''; position: absolute; width: 8px; left: -12px; top: 50%; border-top: 1px solid var(--border); }
 .stage-lead-label { font-size: 11px; margin-right: 8px; color: var(--secondary); white-space: nowrap; }
 .stage-archive-notice { position: fixed; z-index: 100; bottom: 16px; left: 16px; display: flex; align-items: center; gap: 12px;
   padding: 10px 12px; border-radius: var(--radius-m); background: var(--surface); box-shadow: 0 3px 20px #0002; }

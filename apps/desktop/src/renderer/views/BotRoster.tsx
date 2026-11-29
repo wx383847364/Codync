@@ -193,9 +193,9 @@ export function BotRoster({ roster, compact, onContext, onSectionContext, openEx
   }
 
   /** 阶段成员沿用聊天入口，排序跟随所属群。 */
-  const row = (item: RosterItem, siblings: RosterItem[], nested = false, owned = false) => {
+  const row = (item: RosterItem, siblings: RosterItem[], nested = false, memberUnread = 0) => {
     const key = refKey(item.ref)
-    const isSelected = (!nested || owned) && sameRef(item.ref, selected)
+    const isSelected = sameRef(item.ref, selected)
     // The held row shows as hovered, or as an empty slot while its lifted copy follows the pointer.
     const held = botDrag?.item.bot.id === item.bot.id && botDrag.item.ref.computerId === item.ref.computerId
     const many = roster.sections.length > 1
@@ -209,14 +209,14 @@ export function BotRoster({ roster, compact, onContext, onSectionContext, openEx
         label={many ? `${name}, on ${item.store.hostName}` : name}
         title={many ? `${item.bot.name} · ${item.store.hostName}` : item.bot.name}
         selected={isSelected}
-        dragKey={!nested || owned ? key : undefined}
+        dragKey={key}
         onHover={(on) => setHovered((h) => (on ? key : h === key ? null : h))}
         onClick={() => app.select(item.ref)}
         onContext={(x, y) => onContext(item.bot, item.store, x, y)}
         lifted={held && lift !== null}
         drag={nested || item.bot.stage?.archivedAt ? undefined : pointerDrag({ start: (from) => liftRow(item, siblings, from), over: dragOver, drop, cancel: endDrag })}
       >
-        <RosterBotRow item={item} compact={compact} agent={agent} />
+        <RosterBotRow item={item} compact={compact} agent={agent} inTree={nested || (!item.bot.pinned && !!item.bot.section)} memberUnread={memberUnread} />
       </RosterRow>
     )
   }
@@ -239,7 +239,8 @@ export function BotRoster({ roster, compact, onContext, onSectionContext, openEx
               aria-expanded={open} onClick={() => setExpanded((keys) => open ? keys.filter((id) => id !== key) : [...keys, key])}>
               <span className={`computer-roster-chevron ${open ? '' : 'collapsed'}`}><Icon name="chevron.down" size={9} /></span>
             </button>
-            {row(item, items)}
+            {/* 折叠时将成员未读集中到唯一的父行。 */}
+            {row(item, items, false, open ? 0 : members.reduce((sum, member) => sum + member.bot.unread, 0))}
             {!compact && <button className="stage-roster-control" aria-label={tr('Stage actions')} aria-haspopup="menu" onClick={(event) => {
               // 鼠标和键盘都把菜单打开在同一个位置。
               const bounds = event.currentTarget.getBoundingClientRect()
@@ -249,7 +250,7 @@ export function BotRoster({ roster, compact, onContext, onSectionContext, openEx
           <div className={`computer-roster-content ${open ? '' : 'collapsed'}`} inert={!open} aria-hidden={!open}>
             <div className={compact ? '' : 'stage-roster-members'}>
               {open && members.map((member) => <div className="stage-member" key={member.bot.id}>
-                {row(member, items, true, (item.bot.stage?.ownedMembers ?? item.bot.groupSessionOwnedMembers)?.includes(member.bot.id))}
+                {row(member, items, true)}
                 {!compact && member.bot.id === (item.bot.stage?.leaderId || item.bot.groupLeaderId) && <span className="stage-lead-label">{tr('Lead')}</span>}
               </div>)}
             </div>
@@ -298,8 +299,12 @@ function logoAgent(item: RosterItem, logos: boolean): string | null {
   return logos && !isGroup(item.bot) && item.store.mixesAgents ? runningAgent(item.bot) : null
 }
 
-function RosterBotRow({ item, compact, agent }: { item: RosterItem; compact: boolean; agent: string | null }) {
-  return <BotRow bot={item.bot} store={item.store} compact={compact} usingComputer={item.store.screen?.agentBot === item.bot.id} members={isGroup(item.bot) ? item.store.members(item.bot) : noMembers} agent={agent} />
+/** 归属已由树的层级表达，群收起时汇总成员未读。 */
+function RosterBotRow({ item, compact, agent, inTree = false, memberUnread = 0 }: {
+  item: RosterItem; compact: boolean; agent: string | null; inTree?: boolean; memberUnread?: number
+}) {
+  const bot = memberUnread ? { ...item.bot, unread: item.bot.unread + memberUnread } : item.bot
+  return <BotRow inTree={inTree} bot={bot} store={item.store} compact={compact} usingComputer={item.store.screen?.agentBot === item.bot.id} members={isGroup(item.bot) ? item.store.members(item.bot) : noMembers} agent={agent} />
 }
 
 /** One roster button: drags to reorder, and slides when the others move. */

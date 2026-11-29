@@ -316,18 +316,31 @@ impl App {
     /// (`Bot::band`: pinned bots, the rest). Pinned bots move among all pinned bots (they
     /// show no sections), the rest only inside their section. Shown at once; the host's bot events
     /// confirm it.
+    /// 在可见的同级树枝中移动根行，折叠或入群的行不参与重排。
     pub(super) fn reorder_bot(&mut self, d: isize) {
+        use super::roster::{RosterLine, roster_lines};
+
         let roster = self.roster();
         let Some(i) = self.selected.as_ref().and_then(|s| roster.iter().position(|b| &b.id == s)) else { return };
-        let group = roster[i].roster_group();
-        // A folded section shows no order to change.
-        if group.1.is_some_and(|s| self.folded.contains(s)) {
-            return;
-        }
-        let Some(j) = i.checked_add_signed(d).filter(|&j| roster.get(j).is_some_and(|b| b.roster_group() == group))
-        else {
-            return;
-        };
+        let source = roster[i];
+        let lines = roster_lines(&roster, &self.folded);
+        // 从渲染所用的行选出同级根节点，顺序与侧栏的呈现一致。
+        let peers: Vec<_> = lines
+            .iter()
+            .filter_map(|line| match line {
+                RosterLine::Bot(bot)
+                    if bot.roster_group() == source.roster_group()
+                        && (source.pinned || bot.group == source.group)
+                        && bot.stage.as_ref().is_none_or(|stage| stage.archived_at.is_none()) =>
+                {
+                    Some(*bot)
+                }
+                _ => None,
+            })
+            .collect();
+        let Some(from) = peers.iter().position(|bot| bot.id == source.id) else { return };
+        let Some(peer) = from.checked_add_signed(d).and_then(|to| peers.get(to)) else { return };
+        let Some(j) = roster.iter().position(|bot| bot.id == peer.id) else { return };
         let mut ids: Vec<String> = roster.iter().map(|b| b.id.clone()).collect();
         ids.swap(i, j);
         for (position, id) in (0_i64..).zip(&ids) {

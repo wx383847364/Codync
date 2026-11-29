@@ -197,8 +197,10 @@ test('pauses just one running group delivery and resumes its original session', 
     await expect(page.getByText(`Result from ${names[1]}`, { exact: true })).toBeVisible()
     await expect(page.getByText(`Result from ${names[0]}`, { exact: true })).toHaveCount(0)
 
-    // 切换会话后必须从 Host 快照重新取得继续按钮。
-    await page.locator('.roster-row').getByText(names[1], { exact: true }).click()
+    // 共享成员的侧栏入口位于最早建的来源群内。切换回来时重新从 Host 取得按钮。
+    const parent = page.locator(`[data-roster-row$="/${original.id}"]`).locator('../..')
+    await parent.getByRole('button', { name: 'Expand stage members' }).click()
+    await parent.locator('.stage-member').getByText(names[1], { exact: true }).click()
     await room.click()
     await first.getByRole('button', { name: 'Continue', exact: true }).click()
     await expect(first.getByRole('button', { name: 'Pause', exact: true })).toBeVisible()

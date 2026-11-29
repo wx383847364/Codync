@@ -33,6 +33,9 @@ export function SectionRoster({ computerId, items, compact, folded, order, save,
   const groupedItems = roots.map((item) => item.bot.stage?.archivedAt && item.bot.pinned
     ? { ...item, bot: { ...item.bot, pinned: false } } : item)
   const groups = rosterGroups(groupedItems, folded, order)
+  /** 折叠区的总未读包含归到各群的成员私聊。 */
+  const memberUnread = (rows: RosterItem[]) => rows.reduce((sum, item) =>
+    sum + children(item).reduce((count, member) => count + member.bot.unread, 0), 0)
   /** 在项目底部提供独立的归档入口。 */
   const projectRows = (name: string, rows: RosterItem[]) => {
     const active = rows.filter(({ bot }) => !bot.stage?.archivedAt)
@@ -40,15 +43,17 @@ export function SectionRoster({ computerId, items, compact, folded, order, save,
     const originals = rows.filter(({ bot }) => bot.kind !== 'group')
     const groups = active.filter(({ bot }) => bot.kind === 'group')
     const open = archives.includes(name)
-    return <>
+    return <div className={name && !compact ? 'project-roster-tree' : undefined}>
+      {!!groups.length && !compact && !!name && <div className="stage-project-label">{tr('Group chats')} <span>{groups.length}</span></div>}
       {groups.map((item) => row(item, children(item)))}
-      {!!originals.length && !!(groups.length || archived.length) && !compact && <div className="stage-project-label">{tr('Project bots')}</div>}
+      {!!originals.length && !compact && !!(name || groups.length || archived.length) &&
+        <div className="stage-project-label">{tr('Ungrouped bots')} <span>{originals.length}</span></div>}
       {originals.map((item) => row(item))}
-      {!!archived.length && <RosterSection name={tr('Archived stages')} count={archived.length} unread={0} compact={compact}
+      {!!archived.length && <RosterSection name={tr('Archived stages')} count={archived.length} unread={memberUnread(archived) + archived.reduce((sum, item) => sum + item.bot.unread, 0)} compact={compact}
         folded={!open} toggle={() => setArchives((list) => open ? list.filter((key) => key !== name) : [...list, name])}>
         {open ? archived.map((item) => row(item, children(item))) : null}
       </RosterSection>}
-    </>
+    </div>
   }
   const byName = new Map(groups.map((group) => [group.name, group]))
   const custom = groups.some((group) => group.name !== '')
@@ -83,7 +88,7 @@ export function SectionRoster({ computerId, items, compact, folded, order, save,
     if (!group) return null
     const props = preview ? {} : { drag: handlers(name), move: (offset: number) => move(name, offset) }
     return name === '' ? <RosterLabel compact={compact} {...props} /> : <RosterSection name={name} count={group.count}
-      unread={group.unread} compact={compact}
+      unread={group.unread + memberUnread(group.items)} compact={compact}
       folded={drag !== null || folded.includes(name)} toggle={() => toggle(name)}
       onContext={(x, y) => onContext(name, x, y)} {...props}>
       {preview ? null : projectRows(name, group.items)}

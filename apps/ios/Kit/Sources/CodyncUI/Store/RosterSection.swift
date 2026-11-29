@@ -71,6 +71,27 @@ public struct RosterSection: Sendable {
         current == set ? before : current
     }
 
+    /// 分配可见群成员的唯一侧栏归属，先取活跃群，同一层先取专属成员再取共享成员。
+    public static func memberParents(in bots: some Sequence<Bot>) -> [String: String] {
+        let groups = bots.filter { $0.isGroup && !$0.hidden }.sorted {
+            // 创建时间相同时用稳定 ID 决定顺序，不受拖动和聊天活跃度影响。
+            ($0.createdAt, $0.id) < ($1.createdAt, $1.id)
+        }
+        var parents: [String: String] = [:]
+        for archived in [false, true] {
+            let candidates = groups.filter { ($0.stage?.archivedAt != nil) == archived }
+            for group in candidates {
+                for id in group.stage?.ownedMembers ?? group.groupSessionOwnedMembers ?? [] where group.members.contains(id) {
+                    if parents[id] == nil { parents[id] = group.id }
+                }
+            }
+            for group in candidates {
+                for id in group.members where parents[id] == nil { parents[id] = group.id }
+            }
+        }
+        return parents
+    }
+
     /// A computer's roster (in `BotStore.roster` order) as the rows on screen: the pinned bots, then
     /// each section by name with its bots (none while folded), then the bots in no section, under the
     /// "Bots" label when there are sections. A pinned bot shows only on top, whatever its section;
