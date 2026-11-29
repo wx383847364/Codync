@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chainedMoves, foldsAfterRename, hostHasSections, limitSectionName, placedBots, restoredBots, rosterLines, sameRosterGroup, sectionMembers, sectionName, sectionNames, sectionRename, shownRows, type RosterLine } from './roster-sections.ts'
+import { chainedMoves, foldsAfterRename, hostHasSections, limitSectionName, placedBots, restoredBots, rosterLines, sameRosterGroup, sectionMembers, sectionName, sectionNames, sectionRename, shownRows, stageRoster, type RosterLine } from './roster-sections.ts'
 
 const item = (id: string, section?: string, { pinned = false, unread = 0 } = {}) => ({ id, bot: { pinned, section, unread } })
 type Item = ReturnType<typeof item>
@@ -154,4 +154,22 @@ test('sections show only on hosts from 2.32.0, dev builds included', () => {
   assert.equal(hostHasSections('2.31.2'), false)
   assert.equal(hostHasSections('2.32.0'), true)
   assert.equal(hostHasSections('2.32.1-dev'), true)
+})
+
+
+// 多群成员只占一个位置，归档或移出后使用仍有效的归属。
+test('a shared bot has one sidebar parent and returns to root when it leaves all groups', () => {
+  const bot = { bot: { id: 'bot', kind: 'agent', members: [] } }
+  const first = { bot: { id: 'first', kind: 'group', members: ['bot'], createdAt: 1 } }
+  const own = { bot: { id: 'own', kind: 'group', members: ['bot'], stage: { ownedMembers: ['bot'], archivedAt: 0 }, createdAt: 2 } }
+  const placement = stageRoster([own, bot, first])
+  assert.deepEqual(placement.roots, [own, first])
+  assert.deepEqual(placement.children(first), [])
+  assert.deepEqual(placement.children(own), [bot])
+
+  own.bot.stage.archivedAt = 3
+  const archived = stageRoster([own, bot, first])
+  assert.deepEqual(archived.children(own), [])
+  assert.deepEqual(archived.children(first), [bot])
+  assert.deepEqual(stageRoster([bot]).roots, [bot])
 })

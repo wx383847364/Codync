@@ -37,14 +37,28 @@ export function rosterLines<T extends { bot: Placed }>(items: T[], folded: reado
     group.name !== '' ? [group] : [...(labeled ? [{ kind: 'label' } as const] : []), ...group.items.map(row)])]
 }
 
-/** 按创建归属收起仍在阶段中的机器人，移出阶段后恢复独立入口。 */
-export function stageRoster<T extends { bot: { id: string; members: string[]; groupSessionOwnedMembers?: string[]; stage?: { ownedMembers?: string[] } } }>(items: T[]) {
-  const owned = new Set(items.flatMap(({ bot }) => (bot.stage?.ownedMembers ?? bot.groupSessionOwnedMembers ?? []).filter((id) => bot.members.includes(id))))
+/** 给每个群成员分配一个侧栏位置。活跃群优先，同类中专属群优先，再按创建顺序。 */
+export function stageRoster<T extends { bot: { id: string; kind: string; members: string[]; createdAt?: number; groupSessionOwnedMembers?: string[]; stage?: { ownedMembers?: string[]; archivedAt?: number | null } } }>(items: T[]) {
+  const groups = items.filter(({ bot }) => bot.kind === 'group').sort(({ bot: a }, { bot: b }) =>
+    Number(!!a.stage?.archivedAt) - Number(!!b.stage?.archivedAt) || (a.createdAt ?? 0) - (b.createdAt ?? 0) || a.id.localeCompare(b.id))
+  const parents = new Map<string, string>()
+  for (const archived of [false, true]) {
+    const candidates = groups.filter(({ bot }) => !!bot.stage?.archivedAt === archived)
+    // 在同一归档层内先分配仍在群里的专属成员，再分配共享成员。
+    for (const { bot } of candidates) {
+      for (const id of bot.stage?.ownedMembers ?? bot.groupSessionOwnedMembers ?? []) {
+        if (bot.members.includes(id) && !parents.has(id)) parents.set(id, bot.id)
+      }
+    }
+    for (const { bot } of candidates) {
+      for (const id of bot.members) if (!parents.has(id)) parents.set(id, bot.id)
+    }
+  }
   const byId = new Map(items.map((item) => [item.bot.id, item]))
   return {
-    roots: items.filter(({ bot }) => !owned.has(bot.id)),
-    /** 展开阶段时显示其当前可见成员。 */
-    children: (item: T) => item.bot.members.flatMap((id) => byId.get(id) ?? []),
+    roots: items.filter(({ bot }) => bot.kind === 'group' || !parents.has(bot.id)),
+    /** 保持群名单顺序，只显示分配到本群且仍可见的机器人。 */
+    children: (item: T) => item.bot.members.flatMap((id) => parents.get(id) === item.bot.id ? byId.get(id) ?? [] : []),
   }
 }
 

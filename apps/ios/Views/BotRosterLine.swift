@@ -60,6 +60,22 @@ enum RosterLine: Identifiable {
     }
 }
 
+extension RosterItem {
+    /// 继承群所在的电脑与帐号，构造成员自己的私聊入口。
+    func memberItem(for member: Bot) -> RosterItem {
+        var item = self
+        item.ref = BotReference(accountId: ref.accountId, computerId: ref.computerId, botId: member.id)
+        item.bot = member
+        return item
+    }
+
+    /// 已命名项目用电脑、项目和行类型标识树枝，置顶与未分组行保持原有布局。
+    var projectBranch: String? {
+        guard !bot.pinned, let section = bot.section else { return nil }
+        return "\(ref.computerId):\(section):\(bot.isGroup)"
+    }
+}
+
 struct NewTarget: Identifiable {
     enum Kind { case bot, group }
     let id = UUID()

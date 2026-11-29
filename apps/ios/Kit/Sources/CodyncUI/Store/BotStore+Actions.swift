@@ -301,13 +301,14 @@ extension BotStore {
         perform(replay: true) { try await $0.reorderBots(ids) }
     }
 
-    /// One place up (-1) or down (+1) among the bots it moves with (`isRosterPeer`: its band and, below the top, its section; VoiceOver).
+    /// 按当前可见项目树枝上下移动，群成员不占用项目列表的排序位置。
     public func move(_ botId: String, by offset: Int) {
         guard let bot = bots[botId] else { return }
-        let owned = Set(roster.flatMap { group in
-            (group.stage?.ownedMembers ?? group.groupSessionOwnedMembers ?? []).filter { group.members.contains($0) }
-        })
-        var peers = roster.filter { !owned.contains($0.id) && $0.stage?.archivedAt == nil && $0.isRosterPeer(of: bot) }.map(\.id)
+        let parents = RosterSection.memberParents(in: roster)
+        var peers = roster.filter {
+            parents[$0.id] == nil && $0.stage?.archivedAt == nil && $0.isRosterPeer(of: bot)
+                && (bot.pinned || $0.isGroup == bot.isGroup)
+        }.map(\.id)
         guard let i = peers.firstIndex(of: botId), peers.indices.contains(i + offset) else { return }
         peers.swapAt(i, i + offset)
         drop(botId, in: peers)
@@ -319,7 +320,11 @@ extension BotStore {
         guard let bot = bots[botId] else { return }
         let ids = roster.map(\.id)
         let visible = Set(ids)
-        let placed = order.filter { visible.contains($0) && self.bots[$0]?.isRosterPeer(of: bot) == true }
+        let placed = order.filter { id in
+            // 群聊和未入群机器人在各自树枝内重排。
+            guard visible.contains(id), let peer = bots[id] else { return false }
+            return peer.isRosterPeer(of: bot) && (bot.pinned || peer.isGroup == bot.isGroup)
+        }
         let slots = Set(placed)
         guard slots.contains(botId), slots.count == placed.count else { return }
         var next = placed.makeIterator()

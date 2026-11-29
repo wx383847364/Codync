@@ -38,10 +38,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -71,10 +73,10 @@ private class ComputerRoster(private val context: Context, val key: String) {
     val sections = ListReorder()
     var order by mutableStateOf(SectionOrders.load(context, key))
 
-    /** Points the drags at [state]'s bots and sections as [list] shows them. */
+    /** 拖动和项目排序都使用可见根节点，群成员原来的项目不会成为空拖动目标。 */
     fun sync(state: AppState, list: LazyListState) {
-        val bots = roster(state.bots)
-        reorder.roster = stageRoots(bots).filter { it.stage?.archivedAt == null }
+        val bots = stageRoots(roster(state.bots)).filter { it.stage?.archivedAt == null }
+        reorder.roster = bots
         sections.names = orderedSections(sectionNames(bots.filterNot { it.pinned }) +
             if (bots.any { !it.pinned && it.section == null }) listOf("") else emptyList(), order)
         sections.save = { order = it; sections.names = it; SectionOrders.save(context, key, it) }
@@ -243,12 +245,16 @@ private fun LazyListScope.botLines(state: AppState, store: AppStore, roster: Com
     // the logos, and without it every badge would be the same generic one.
     val logos = agentLogos && state.hello != null && roster(state.bots).mixesAgents()
     val visible = roster(state.bots)
-    val active = stageRoots(visible).filter { it.stage?.archivedAt == null }
+    val parents = rosterMemberParents(visible)
+    val unread = visible.groupingBy { parents[it.id] }.fold(0) { count, bot -> count + bot.unread }
+    val active = stageRoots(visible, parents).filter { it.stage?.archivedAt == null }
+    val branches = reorder.shown(active).filter { !it.pinned && it.section != null }.groupBy { it.section to (it.kind == "group") }
     val archives = visible.filter { it.stage?.archivedAt != null }.groupBy { it.section }
     items(rosterLines(reorder.shown(active), folded, sectionReorder.shown, sectionReorder.dragged != null), key = { "$id:${it.key}" }) { line ->
         when (line) {
             // Folding drops the section's rows from the list; animateItem fades them out and slides the rest up.
-            is RosterLine.Header -> SectionHeader(line, toggle = { actions.toggleSection(line.name) },
+            is RosterLine.Header -> SectionHeader(line.copy(unread = line.unread + active
+                .filter { !it.pinned && it.section == line.name }.sumOf { unread[it.id] ?: 0 }), toggle = { actions.toggleSection(line.name) },
                 actions = if (state.supportsSections) sectionActions(rename = { actions.rename(line.name) }, remove = { actions.remove(line.name) }) else emptyList(),
                 modifier = reorderable(sectionReorder, line.name),
                 drag = sectionReorder.handle(line.name),
@@ -261,7 +267,19 @@ private fun LazyListScope.botLines(state: AppState, store: AppStore, roster: Com
                 Box(Modifier.onSizeChanged { reorder.heights[bot.id] = it.height }
                     .then(if (lifted) Modifier.zIndex(1f).graphicsLayer { translationY = reorder.offset; scaleX = 1.02f; scaleY = 1.02f }
                         else Modifier.animateItem())) {
-                    StageRosterRow(bot, state, store, reorder.handle(bot.id) { store.reorder(it) }, sections, grouped, agent, actions)
+                    val branch = branches[bot.section to (bot.kind == "group")].takeUnless { bot.pinned }
+                    val lineColor = Palette.border
+                    val indent = if (branch == null) Modifier else Modifier.padding(start = 9.dp).drawBehind {
+                        // 左侧连接线把群聊区和机器人区归到同一项目标题。
+                        drawLine(lineColor, Offset.Zero, Offset(0f, size.height), 1.dp.toPx())
+                    }.padding(start = 13.dp)
+                    Column(indent) {
+                        if (branch?.first()?.id == bot.id) {
+                            val title = tr(if (bot.kind == "group") "Group chats" else "Ungrouped bots")
+                            Text("$title  ${branch.size}", Modifier.padding(vertical = 5.dp), style = Type.footnote, color = Palette.secondary)
+                        }
+                        StageRosterRow(bot, state, store, reorder.handle(bot.id) { store.reorder(it) }, sections, grouped, agent, actions, parents)
+                    }
                 }
             }
         }
@@ -271,10 +289,11 @@ private fun LazyListScope.botLines(state: AppState, store: AppStore, roster: Com
             var expanded by remember { mutableStateOf(false) }
             val title = listOfNotNull(tr("Archived stages"), section).joinToString(" · ")
             Column {
-                SectionHeader(RosterLine.Header(title, groups.size, 0, !expanded), toggle = { expanded = !expanded }, actions = emptyList())
+                // 归档区关闭时，仍显示其中私聊与群聊的未读。
+                SectionHeader(RosterLine.Header(title, groups.size, groups.sumOf { it.unread + (unread[it.id] ?: 0) }, !expanded), toggle = { expanded = !expanded }, actions = emptyList())
                 AnimatedVisibility(expanded) {
                     Column {
-                        for (group in groups) StageRosterRow(group, state, store, null, sections, grouped, null, actions)
+                        for (group in groups) StageRosterRow(group, state, store, null, sections, grouped, null, actions, parents)
                     }
                 }
             }
@@ -284,9 +303,11 @@ private fun LazyListScope.botLines(state: AppState, store: AppStore, roster: Com
 
 /** 阶段成员默认折叠，展开后点击成员打开该机器人的聊天。 */
 @Composable private fun StageRosterRow(bot: Bot, state: AppState, store: AppStore, drag: ContextDrag?, sections: List<String>,
-    grouped: Boolean, agent: AgentMark?, actions: RosterActions) {
+    grouped: Boolean, agent: AgentMark?, actions: RosterActions, parents: Map<String, String>) {
     val isGroup = bot.kind == "group"
     var expanded by remember(bot.id) { mutableStateOf(false) }
+    val members = state.bots.filter { !it.hidden && !it.deleted && parents[it.id] == bot.id }.associateBy { it.id }
+    val memberUnread = if (expanded) 0 else members.values.sumOf { it.unread }
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (isGroup) {
@@ -301,19 +322,24 @@ private fun LazyListScope.botLines(state: AppState, store: AppStore, roster: Com
                 BotRowItem(bot, state, store, drag, sections, grouped, agent, edit = { actions.edit(bot) },
                     delete = { actions.delete(bot) }, newSection = { actions.newSection(bot) },
                     createSession = { actions.createSession(bot) }, createStage = { actions.createStage(bot) },
-                    stageDetails = { actions.stageDetails(bot) })
+                    stageDetails = { actions.stageDetails(bot) }, memberUnread = memberUnread)
             }
         }
         if (isGroup) AnimatedVisibility(expanded) {
-            Column(Modifier.padding(start = 28.dp)) {
-                val members = state.bots.associateBy { it.id }
-                for (member in bot.members.mapNotNull(members::get).filter { !it.hidden && !it.deleted }) {
-                    val duplicate = duplicateAction(member, state, store)
-                    // 旧 Host 仍只支持点按打开成员聊天。
-                    val actionsModifier = if (duplicate == null) Modifier.clickable { store.openBot(member.id) }
-                    else Modifier.contextActions(onClick = { store.openBot(member.id) }) { listOf(duplicate) }
-                    Row(actionsModifier, verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { BotRow(member, state) }
+            val lineColor = Palette.border
+            Column(Modifier.padding(start = 18.dp).drawBehind {
+                // 群成员连接线与项目连接线错开一级。
+                drawLine(lineColor, Offset.Zero, Offset(0f, size.height), 1.dp.toPx())
+            }.padding(start = 10.dp)) {
+                for (member in bot.members.mapNotNull(members::get)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        // 成员只有群内入口时仍可编辑、复制或删除，排序由群名单管理。
+                        Box(Modifier.weight(1f)) {
+                            BotRowItem(member, state, store, null, sections, grouped, null, edit = { actions.edit(member) },
+                                delete = { actions.delete(member) }, newSection = { actions.newSection(member) },
+                                createSession = { actions.createSession(member) }, createStage = { actions.createStage(member) },
+                                stageDetails = { actions.stageDetails(member) }, nested = true)
+                        }
                         if (member.id == (bot.stage?.leaderId ?: bot.groupLeaderId)) Text(tr("Lead"), style = Type.footnote, color = Palette.secondary)
                     }
                 }
@@ -363,11 +389,6 @@ private class RosterReorder {
 }
 
 /** Roster order: pinned bots, then where the user dragged them, then most recent activity. */
-/** 归属明确且仍是阶段成员的机器人跟随群显示。 */
-private fun stageRoots(bots: List<Bot>): List<Bot> {
-    val owned = bots.flatMap { group -> (group.stage?.ownedMembers ?: group.groupSessionOwnedMembers).filter { it in group.members } }.toSet()
-    return bots.filter { it.id !in owned }
-}
 
 internal fun roster(bots: List<Bot>): List<Bot> = bots.filter { !it.deleted && !it.hidden }
     .sortedWith(compareBy<Bot> { it.band }.thenBy { it.position }.thenByDescending { it.lastAt })
@@ -385,7 +406,9 @@ internal fun moved(roster: List<Bot>, id: String, offset: Int): List<String>? {
     return roster.map(Bot::id).toMutableList().apply { this[at] = roster[next].id; this[next] = id }
 }
 
-private fun Bot.movesWith(other: Bot) = band == other.band && (pinned || section == other.section)
+/** 置顶共享原来的排序区，普通行只能在同一项目的同类树枝中移动。 */
+private fun Bot.movesWith(other: Bot) =
+    band == other.band && (pinned || (section == other.section && kind == other.kind))
 
 /** 根据来源电脑的能力为单个机器人提供复制操作。 */
 private fun duplicateAction(bot: Bot, state: AppState, store: AppStore): MenuItem? {
@@ -397,9 +420,9 @@ private fun duplicateAction(bot: Bot, state: AppState, store: AppStore): MenuIte
 /** 显示群所属电脑支持的操作；新群创建成功后由 Store 打开。 */
 @Composable private fun BotRowItem(bot: Bot, state: AppState, store: AppStore, drag: ContextDrag?, sections: List<String>, grouped: Boolean,
     agent: AgentMark?, edit: () -> Unit, delete: () -> Unit, newSection: () -> Unit, createSession: () -> Unit, createStage: () -> Unit,
-    stageDetails: () -> Unit) {
+    stageDetails: () -> Unit, nested: Boolean = false, memberUnread: Int = 0) {
     Box(Modifier.fillMaxWidth().contextActions(onClick = { store.openBot(bot.id) }, reorder = drag, preview = {
-        Box(Modifier.padding(horizontal = 8.dp)) { BotRow(bot, state, agent) }
+        Box(Modifier.padding(horizontal = 8.dp)) { BotRow(bot, state, agent, inTree = nested || !bot.pinned && bot.section != null) }
     }) {
         listOfNotNull(
             MenuItem(if (bot.pinned) "Unpin" else "Pin", icon = if (bot.pinned) "pin.slash" else "pin") {
@@ -454,21 +477,22 @@ private fun duplicateAction(bot: Bot, state: AppState, store: AppStore): MenuIte
         // With several computers, which one it's on.
         contentDescription = if (grouped) "${bot.name}, on ${state.hostName}" else bot.name
         // TalkBack's way to reorder (the drag needs a touch and hold, then a move).
-        if (bot.stage?.archivedAt == null) {
+        if (!nested && bot.stage?.archivedAt == null) {
             val roots = stageRoots(roster(state.bots)).filter { it.stage?.archivedAt == null }
             customActions = listOf(-1 to "Move up", 1 to "Move down").map { (offset, title) ->
                 CustomAccessibilityAction(title) { moved(roots, bot.id, offset)?.let(store::reorder) != null }
             }
         }
     }) {
-        BotRow(bot, state, agent)
+        // 群折叠时仅显示成员未读的汇总，菜单操作仍针对群本身。
+        BotRow(bot.copy(unread = bot.unread + memberUnread), state, agent, inTree = nested || !bot.pinned && bot.section != null)
     }
 }
 
-/** One bot: avatar with its status dot (and [agent]'s logo, if any), name and day, then the live activity or last message. */
-@Composable internal fun BotRow(bot: Bot, state: AppState, agent: AgentMark? = null) {
-    val owner = state.bots.firstOrNull { bot.id in (it.stage?.ownedMembers ?: it.groupSessionOwnedMembers) && bot.id in it.members }
-    val affiliation = (owner?.name ?: bot.section ?: bot.cwd.trimEnd('/').substringAfterLast('/')
+/** 显示头像、状态与会话摘要，树形侧栏用缩进代替行内归属名称。 */
+@Composable internal fun BotRow(bot: Bot, state: AppState, agent: AgentMark? = null, inTree: Boolean = false) {
+    val owner = if (inTree) null else state.bots.firstOrNull { bot.id in (it.stage?.ownedMembers ?: it.groupSessionOwnedMembers) && bot.id in it.members }
+    val affiliation = if (inTree) null else (owner?.name ?: bot.section ?: bot.cwd.trimEnd('/').substringAfterLast('/')
         .takeIf { !bot.managedWorkspace && it.isNotBlank() }).takeIf { bot.kind != "group" }
     Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {

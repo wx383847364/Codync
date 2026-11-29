@@ -31,6 +31,7 @@ pub use editor::Editor;
 pub use exchange::{ConversationRow, Exchange, Item, Outcome, conversation, group, rows};
 pub use model::{After, Entry, Kind, Mark, Msg, Status};
 pub use roster::{RosterLine, cursor_line, rename_fold, roster_lines, stops};
+pub(in crate::tui) use roster::{member_parents, member_unread};
 pub use slash::SlashAction;
 pub use stage_group_form::{StageDetailsForm, StageDetailsPage, StageGroupForm};
 pub(super) use steps::{running_turn, working_steps};

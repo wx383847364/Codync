@@ -259,7 +259,8 @@ test('stage opens with fresh roles, saves a versioned handoff and closes indepen
       for (const member of group.members) {
         await expect(page.locator(`[data-roster-row$="/${member}"]`)).toHaveCount(0)
       }
-      await expect(page.locator(`[data-roster-row$="/${lead.id}"]`)).toBeVisible()
+      // 来源机器人的入口跟随普通群，折叠时项目没有重复行。
+      await expect(page.locator(`[data-roster-row$="/${lead.id}"]`)).toHaveCount(0)
       const heading = selected.locator('..')
       await heading.getByRole('button', { name: 'Expand stage members' }).click()
       await expect(heading.locator('..').locator(`[data-roster-row$="/${group.members[1]}"]`)).toBeVisible()
@@ -524,8 +525,12 @@ test('full group deletion removes the exclusive bot and keeps the copied group',
     await (await confirm(source)).getByRole('button', { name: 'Delete group and its bots' }).click()
     await expect(page.locator(`[data-roster-row$="/${source.id}"]`)).toHaveCount(0)
     await expect(page.locator(`[data-roster-row$="/${exclusive.id}"]`)).toHaveCount(0)
+    // 原群删除后共享机器人移到仍存在的群下面。
+    await expect(page.locator(`[data-roster-row$="/${shared.id}"]`)).toHaveCount(0)
+    const remaining = page.locator(`[data-roster-row$="/${copy.id}"]`)
+    await remaining.locator('..').getByRole('button', { name: 'Expand stage members' }).click()
     await expect(page.locator(`[data-roster-row$="/${shared.id}"]`)).toBeVisible()
-    await page.locator(`[data-roster-row$="/${copy.id}"]`).click()
+    await remaining.click()
     await expect(page.locator('.roster-row[aria-current=true]')).toContainText(copy.name)
     await (await confirm(copy)).getByRole('button', { name: 'Delete only group chat' }).click()
     await expect(page.locator(`[data-roster-row$="/${copy.id}"]`)).toHaveCount(0)
@@ -623,6 +628,52 @@ test('seventy percent recommendations open the same review from a closed sidebar
     // 本测试只清除自己创建的成员、群及夹具，保留其他沙箱数据。
     for (const id of ids) await api(page, 'deleteBot', { botId: id }).catch(() => {})
     rmSync(workspace, { recursive: true, force: true })
+    await browser.close()
+  }
+})
+
+/** 在同一项目展开两个群，验证共享成员只有一个位置，退出最后一个群后回到项目。 */
+test('project tree shows each member once below its group', async () => {
+  const { browser, page } = await attach()
+  const section = `Project tree ${Date.now()}`
+  const ids: string[] = []
+  try {
+    for (const name of ['Shared member', 'Second group member', 'Ungrouped']) {
+      const { bot } = await api<{ bot: Group }>(page, 'createBot', {
+        name, section, backend: 'opencode', connectors: [], skills: [],
+      })
+      ids.push(bot.id)
+    }
+    const [shared, second, loose] = ids
+    for (const [name, members] of [['First group', [shared]], ['Second group', [shared, second]]] as const) {
+      const { bot } = await api<{ bot: Group }>(page, 'createBot', { kind: 'group', section, name, members })
+      ids.push(bot.id)
+    }
+    const [, , , firstGroup, secondGroup] = ids
+    const project = page.getByRole('region', { name: section, exact: true })
+    const entry = (id: string) => project.locator(`[data-roster-row$="/${id}"]`)
+    const groupTree = (id: string) => entry(id).locator('../..')
+    await expect(project.getByText('Group chats 2', { exact: true })).toBeVisible()
+    await expect(project.getByText('Ungrouped bots 1', { exact: true })).toBeVisible()
+    await expect(entry(loose)).toBeVisible()
+    await expect(entry(shared)).toHaveCount(0)
+    for (const id of [firstGroup, secondGroup]) {
+      // 展开两个群后，共享成员只显示在较早创建的第一个群下面。
+      await groupTree(id).getByRole('button', { name: 'Expand stage members' }).click()
+    }
+    await expect(entry(shared)).toHaveCount(1)
+    await expect(groupTree(firstGroup).locator('.stage-member').getByText('Shared member', { exact: true })).toBeVisible()
+    await entry(shared).click()
+    await expect(entry(shared)).toHaveAttribute('aria-current', 'true')
+
+    await api(page, 'deleteBot', { botId: firstGroup })
+    await expect(groupTree(secondGroup).locator('.stage-member').getByText('Shared member', { exact: true })).toBeVisible()
+    await api(page, 'updateBot', { id: secondGroup, members: [second] })
+    await expect(project.getByText('Ungrouped bots 2', { exact: true })).toBeVisible()
+    await expect(entry(shared)).toBeVisible()
+    await expect(groupTree(secondGroup).getByText('Shared member', { exact: true })).toHaveCount(0)
+  } finally {
+    for (const botId of ids.reverse()) await api(page, 'deleteBot', { botId }).catch(() => {})
     await browser.close()
   }
 })

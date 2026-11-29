@@ -33,9 +33,12 @@ test('bots on different agents show their logos until Show agent logos is turned
   const row = (name: string) => page.locator('[data-roster-row]').filter({ has: page.getByText(name, { exact: true }) })
   const logos = page.locator('[data-roster-row] .avatar-agent')
   const toggle = page.getByRole('switch').filter({ hasText: 'Show agent logos' })
+  // Agent 标识在机器人唯一的群成员行上验证。
+  const expand = () => row(group).locator('..').getByRole('button', { name: 'Expand stage members' }).click()
   try {
     made.push(await createBot(page, { name: claude, backend: 'claude' }), await createBot(page, { name: codex, backend: 'codex' }))
     made.push(await createBot(page, { name: group, kind: 'group', members: [...made] }))
+    await expand()
 
     await expect(row(claude).locator('.avatar-agent')).toBeVisible()
     await expect(row(codex).locator('.avatar-agent')).toBeVisible()
@@ -52,6 +55,7 @@ test('bots on different agents show their logos until Show agent logos is turned
 
     // The choice is kept on this device.
     await page.reload()
+    await expand()
     await expect(row(codex)).toBeVisible()
     await openGeneralSettings(page)
     await expect(toggle).toHaveAttribute('aria-checked', 'false')

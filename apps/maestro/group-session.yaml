@@ -39,6 +39,13 @@ onFlowComplete:
 - extendedWaitUntil:
     visible: ${output.group}
     timeout: 60000
+# 默认收起成员，项目同屏展示群聊和未入群机器人两条树枝。
+- assertVisible: ${output.section}
+- assertVisible: "Group chats.*"
+- assertVisible: "Ungrouped bots.*"
+- assertVisible: ${output.loose}
+- assertNotVisible: ${output.alpha}
+- assertNotVisible: ${output.beta}
 - longPressOn: ${output.group}
 - tapOn: "Create new group session"
 - assertVisible: "Search or add bots"
