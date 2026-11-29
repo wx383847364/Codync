@@ -251,10 +251,7 @@ fn entry_lines(
                             .and_then(|rows| rows.iter().find(|m| m["botId"] == e.data["author"]))
                     {
                         if member["used"].is_u64() {
-                            let reading = super::super::manage::context_reading(
-                                member,
-                                snapshot["basis"].as_u64().unwrap_or(512_000),
-                            );
+                            let reading = super::super::manage::context_reading(member);
                             head.push(Span::styled(format!(" · {reading}"), t.secondary));
                             // 和用量共用原有显示条件，未知档位保持空白。
                             if let Some(model) = member["actualModelName"].as_str() {

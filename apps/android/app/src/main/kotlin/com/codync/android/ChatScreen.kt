@@ -310,7 +310,11 @@ private fun AppState.chatEntries(bot: Bot) = entries.filter { it.botId == bot.id
                     else {
                         val author = item.entry.data.text("author")
                         val reading = groupContexts?.members?.firstOrNull { item.latestAuthor && it.botId == author }
-                        val details = reading?.used?.let { "${groupContextCompact(it)} · ${groupContextPercent(it, groupContexts.basis)}" }
+                        val details = reading?.used?.let { used ->
+                            // 窗口未知时仍显示已上报的 token 数。
+                            val amount = groupContextCompact(used)
+                            groupContextPercent(used, reading.size)?.let { "$amount · $it" } ?: amount
+                        }
                         val waiting = reading?.handoff?.phase in listOf("approved", "switched")
                         val canReview = !waiting && (reading?.recommended == true || reading?.handoff?.phase == "draft")
                         ChatRow(item.entry, item.groupStart, item.handoffPending, details, { author?.let(inspectContext) }, bot, state, store, openTrace = { store.showTrace(true) },

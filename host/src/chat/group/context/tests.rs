@@ -101,7 +101,7 @@ fn protected_task_and_user_changes_survive_a_bounded_background() {
     let mut recipient = f.member();
     recipient.name = "Renamed".into();
     f.hub.store.save_bot(&recipient).unwrap();
-    let packet = delivery_prompt(&f.hub, &next, &recipient).unwrap();
+    let packet = delivery_prompt(&f.hub, &next, &recipient, None).unwrap();
     assert!(packet.prompt.contains("A group member directly @-mentioned you in the current request below."));
     assert!(packet.prompt.contains("briefly acknowledge it"));
     assert!(packet.prompt.contains(&original));
@@ -114,6 +114,58 @@ fn protected_task_and_user_changes_survive_a_bounded_background() {
     assert_eq!(packet.shown.iter().filter(|id| *id == &root.id).count(), 1);
     assert!(packet.shown.contains(&update.id));
     assert!(packet.shown.len() < 20, "背景预算不等于携带全部群消息");
+}
+
+/// 增量只引用同版本材料，新增和修改仍完整附带，候选 ID 与完整包相同。
+#[test]
+fn reused_material_keeps_references_and_sends_changed_versions() {
+    let f = Fixture::new();
+    let (root, next) = f.relay("ROOT_BEFORE_EDIT 保存这条长原文");
+    let background = f
+        .hub
+        .add_entry(
+            &Lane::main("g"),
+            EntryKind::Agent,
+            1,
+            &json!({"author":"a","text":"KNOWN_BACKGROUND 原背景","final":true}),
+        )
+        .unwrap();
+    let first = delivery_prompt(&f.hub, &next, &f.member(), None).unwrap();
+    assert!(first.prompt.contains("ROOT_BEFORE_EDIT") && first.prompt.contains("KNOWN_BACKGROUND"));
+    let second = delivery_prompt(&f.hub, &next, &f.member(), Some(&first.sent)).unwrap();
+    let delta = second.delta.unwrap();
+    assert_eq!(first.shown, second.shown);
+    assert!(delta.contains(&root.id) && delta.contains(&background.id));
+    assert!(!delta.contains("ROOT_BEFORE_EDIT") && !delta.contains("KNOWN_BACKGROUND"));
+    assert!(delta.contains("请复核全部要求"), "新派工仍保留当前来源");
+    assert!(estimate(&delta) < estimate(&second.prompt));
+
+    let mut edit = root.data;
+    edit["text"] = "ROOT_AFTER_EDIT 新版本必须完整重发".into();
+    f.hub.set_entry(&root.id, &edit).unwrap();
+    let third = delivery_prompt(&f.hub, &next, &f.member(), Some(&second.sent)).unwrap();
+    let delta = third.delta.unwrap();
+    assert!(delta.contains("ROOT_AFTER_EDIT") && !delta.contains("KNOWN_BACKGROUND"));
+}
+
+/// 后续用户原文即使已作为背景送达，成为独立派工时也要完整提供。
+#[test]
+fn next_assignment_keeps_its_current_request_after_it_appeared_as_context() {
+    let f = Fixture::new();
+    let (_, relay) = f.relay("原任务 ROOT_SOURCE");
+    let request = f.hub.post_group("g", &json!({"text":"新任务必须完整发送 NEW_SOURCE_EXACT"}), &["b".into()]).unwrap();
+    let first = delivery_prompt(&f.hub, &relay, &f.member(), None).unwrap();
+    assert!(first.prompt.contains("NEW_SOURCE_EXACT"));
+    let next = f
+        .hub
+        .store
+        .queued_deliveries("g")
+        .unwrap()
+        .into_iter()
+        .find(|d| d.source_entry_id.as_deref() == Some(request.id.as_str()))
+        .unwrap();
+    let packet = delivery_prompt(&f.hub, &next, &f.member(), Some(&first.sent)).unwrap();
+    assert!(packet.delta.as_deref().unwrap_or(&packet.prompt).contains("NEW_SOURCE_EXACT"));
 }
 
 /// 后到消息不能因为前一条回复的 seq 比它大而被当成已读跳过。
@@ -131,7 +183,7 @@ fn messages_arriving_during_a_turn_remain_available_to_the_next_turn() {
             &json!({"text":"later saved reply","author":"b","final":true}),
         )
         .unwrap();
-    let packet = delivery_prompt(&f.hub, &next, &f.member()).unwrap();
+    let packet = delivery_prompt(&f.hub, &next, &f.member(), None).unwrap();
     assert!(packet.prompt.contains("DURING_EXECUTION"));
     assert!(packet.shown.contains(&update.id));
     assert!(packet.shown.contains(&root.id));
@@ -286,7 +338,7 @@ fn newer_plans_do_not_hide_another_delivery_or_legacy_open_work() {
             )
             .unwrap();
     }
-    let packet = delivery_prompt(&f.hub, &next, &f.member()).unwrap();
+    let packet = delivery_prompt(&f.hub, &next, &f.member(), None).unwrap();
     for content in ["FIRST_OPEN_CHECK", "LEGACY_OPEN_CHECK", "SECOND_OPEN_CHECK"] {
         assert!(packet.prompt.contains(content), "missing {content}");
     }
@@ -385,7 +437,7 @@ fn protected_mentions_keep_role_bindings_after_rename_with_files_and_full_quotes
         bot.name = name.into();
         f.hub.store.save_bot(&bot).unwrap();
     }
-    let packet = delivery_prompt(&f.hub, &next, &f.member()).unwrap();
+    let packet = delivery_prompt(&f.hub, &next, &f.member(), None).unwrap();
     for required in [text, quote_text.as_str(), "需求𠀀.txt", "quoted.png", "改名实现者", "改名复核者", "UTF-16"]
     {
         assert!(packet.prompt.contains(required), "missing {required}");
@@ -529,7 +581,7 @@ async fn previous_stage_reads_only_its_frozen_visible_source_on_demand() {
     let delivery = store.queued_deliveries(&room).unwrap().remove(0);
     f.activate(&delivery);
 
-    let prompt = delivery_prompt(&f.hub, &delivery, &f.member()).unwrap().prompt;
+    let prompt = delivery_prompt(&f.hub, &delivery, &f.member(), None).unwrap().prompt;
     assert!(prompt.contains("scope=previousStage"));
     assert!(!prompt.contains("PREVIOUS_REFERENCE"));
     assert!(!prompt.contains("ACCEPTED_HANDOFF_MARKER"));

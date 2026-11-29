@@ -125,14 +125,21 @@ async fn long_relay_compacts_the_same_session_without_losing_source_or_open_work
     assert_eq!(records(&room, "a", "compactions.jsonl").len(), 1);
     for (bot, expected) in [("a", 7), ("b", 6)] {
         let requests = records(&room, bot, "prompt-requests.jsonl");
-        // 独立维护分支不能推进普通脚本，所有业务 prompt 都携带完整根要求。
-        let normal: Vec<_> =
-            requests.iter().filter(|r| !r["prompt"][0]["text"].as_str().unwrap().starts_with("/compact")).collect();
+        // 首次及已确认整理后的首次业务回合补发原文，其余轮次按 ID 引用。
+        let normal: Vec<_> = requests
+            .iter()
+            .map(|request| request["prompt"][0]["text"].as_str().unwrap())
+            .filter(|prompt| !prompt.starts_with("/compact"))
+            .collect();
         assert_eq!(normal.len(), expected);
-        for request in &normal {
-            assert!(request["prompt"][0]["text"].as_str().unwrap().contains(&original));
+        let originals = if bot == "a" { 2 } else { 1 };
+        for (index, prompt) in normal.iter().enumerate() {
+            assert_eq!(prompt.contains(&original), index < originals, "bot={bot} turn={index}");
+            if index >= originals {
+                assert!(prompt.contains("already provided in this session"));
+            }
         }
-        assert!(normal.last().unwrap()["prompt"][0]["text"].as_str().unwrap().contains("OPEN_PLAN_EXACT"));
+        assert!(normal.last().unwrap().contains("OPEN_PLAN_EXACT"));
         assert!(requests.iter().all(|r| r["sessionId"] == requests[0]["sessionId"]));
         let sessions = records(&room, bot, "sessions.jsonl");
         assert_eq!(sessions.iter().filter(|r| r["method"] == "session/new").count(), 1, "no rollover");
@@ -164,6 +171,35 @@ async fn long_relay_compacts_the_same_session_without_losing_source_or_open_work
     }
     assert_eq!(completed.len(), 13);
     assert_maintenance_is_private(&room);
+    close(room, server).await;
+}
+
+/// 旧会话能容纳实际发送的增量时，原始大包不会触发换会话。
+#[tokio::test]
+async fn group_context_admits_a_delta_when_the_full_packet_would_not_fit() {
+    let (room, server) = context_room().await;
+    // 官方 DeepSeek ACP 在首条消息接收 profile，不会因系统提示更新重载已开启的会话。
+    script(&room, "a", "first-message", &json!(true));
+    let original = format!("@a begin {} ROOT_WINDOW_TAIL", "完整原始任务".repeat(3_000));
+    script(
+        &room,
+        "a",
+        "group-script.json",
+        &json!({"steps":[
+            {"reply":"@b 请复核","usage":{"used":35_000,"size":50_000}},
+            {"reply":"DELIVERED_IN_SAME_WINDOW"}
+        ]}),
+    );
+    script(&room, "b", "group-script.json", &json!({"reply":"@a 收尾"}));
+    room.send(&original, None).await;
+    room.settle().await;
+
+    let prompts = records(&room, "a", "prompt-requests.jsonl");
+    assert_eq!(prompts.len(), 2);
+    assert_eq!(prompts[0]["sessionId"], prompts[1]["sessionId"]);
+    assert!(prompts[0]["prompt"][0]["text"].as_str().unwrap().contains("ROOT_WINDOW_TAIL"));
+    assert!(!prompts[1]["prompt"][0]["text"].as_str().unwrap().contains("ROOT_WINDOW_TAIL"));
+    assert_eq!(room.replies(&Lane::main(&room.group)).last().unwrap().1, "DELIVERED_IN_SAME_WINDOW");
     close(room, server).await;
 }
 
@@ -425,7 +461,7 @@ async fn first_message_profile_and_putback_are_budgeted_without_consuming_the_qu
         })
         .await
         .expect("oversized FirstMessage additions must stay queued");
-        let packet = delivery_prompt(&room.hub, &blocked, &row.config).unwrap();
+        let packet = delivery_prompt(&room.hub, &blocked, &row.config, None).unwrap();
         assert!(codync_mem::tokens::estimate(&packet.prompt) + 20_000 + 2_048 < 30_000, "task packet alone fits");
         assert!(blocked.claimed_at.is_none() && blocked.started_at.is_none());
         assert_eq!(room.hub.store.entry(&source.id).unwrap().data["text"], original);

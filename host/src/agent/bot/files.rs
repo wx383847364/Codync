@@ -119,6 +119,37 @@ impl Actor {
         self.turn.ok_or_else(|| anyhow!("no turn is running: between turns, tell the user with send_message"))
     }
 
+    /// 官方 ACP 的非文本回复保持原始块，只有图片的正常回复也形成文件交付。
+    pub(super) async fn record_deepseek_reply(&mut self, turn: i64, content: Value) {
+        let mut data = json!({"text":"","final":true,"author":self.cfg.id});
+        let Some(mut saved) =
+            super::tool_entry::save_deepseek_output(&self.lane.chat, "DeepSeek reply content.json", content, &mut data)
+                .await
+        else {
+            return;
+        };
+        let published = self.can_send_file().is_ok()
+            && if let Some(active) = &self.active_delivery {
+                self.hub
+                    .publish_delivery_file(&active.delivery.id, &self.cfg.id, &self.lane, turn, &data)
+                    .inspect_err(|error| tracing::debug!(%error, "DeepSeek reply kept as trace"))
+                    .is_ok()
+            } else {
+                self.add(EntryKind::Agent, turn, data.clone()).is_some()
+            };
+        if published {
+            self.files.summary = Some(saved.meta.name.clone());
+            saved.commit();
+        } else {
+            // 受限或已停止的回合仅归档，不把迟到图片提升成新的结果。
+            data["final"] = false.into();
+            data["deepseekRawReply"] = true.into();
+            if self.add(EntryKind::Agent, turn, data).is_some() {
+                saved.commit();
+            }
+        }
+    }
+
     /// Artifact 卡片继续仅限自己的聊天，不随群文件分享扩大权限。
     pub(super) fn post_artifact(&mut self, data: Value) -> Result<String> {
         ensure!(self.active_delivery.is_none(), "artifact cards are only available in the bot's own chat");

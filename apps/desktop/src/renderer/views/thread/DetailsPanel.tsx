@@ -32,7 +32,7 @@ const TABS: { id: DetailsTab; label: string }[] = [
   { id: 'settings', label: 'Settings' },
 ]
 
-/** The inspector beside a conversation (Grok Bot's): who the bot is, then its details, library, memory and settings. */
+/** 会话侧栏展示机器人设置或群成员，并提供本聊天的资料库。 */
 export function DetailsPanel({ botId, routineId, tab, setTab, editGroup, openArtifact, share, close }: {
   botId: string
   routineId: string | null
@@ -44,26 +44,35 @@ export function DetailsPanel({ botId, routineId, tab, setTab, editGroup, openArt
   close: () => void
 }) {
   const store = useStore()
+  const tr = useTr()
   const bot = store.bots.get(botId) ?? null
   const group = !!bot && isGroup(bot)
   const contexts = useGroupContexts()
   const reviewing = group && !!contexts?.review
+  const library = hasLibrary(store.hostVersion?.version)
   useScreenViewed('bot_details')
   return (
     <div className="details-panel">
       <div className="details-drag" />
       <div className="details-actions">
         {bot && !group ? <MacChatButton className="ringed" title="Create template" icon="square.and.arrow.up" onClick={share} /> : null}
+        {group && library && !reviewing ? <MacChatButton className="ringed" title={tr(tab === 'library' ? 'Details' : 'Library')}
+          icon={tab === 'library' ? 'chevron.left' : 'folder'} onClick={() => {
+            // 在同一侧栏切换，从成员页打开原始文件。
+            setTab(tab === 'library' ? 'details' : 'library')
+          }} /> : null}
         <MacChatButton className="ringed" title="Close details" icon="xmark" onClick={close} />
       </div>
       <div className="details-scroll">
         {bot && !reviewing ? <Identity bot={bot} /> : null}
         {bot && group ? (
-          reviewing ? <GroupContextReview /> : <><GroupMembersList group={bot} editGroup={editGroup} />
+          reviewing ? <GroupContextReview /> : library && tab === 'library' ? (
+            <div className="details-tab fade-in"><LibraryView botId={botId} openArtifact={openArtifact} /></div>
+          ) : <><GroupMembersList group={bot} editGroup={editGroup} />
             {store.hello?.groupResourceUsage && <GroupResourceUsage key={bot.id} group={bot} />}</>
         ) : (
           <>
-            <TabChoice label="Conversation details" selection={tab} options={hasLibrary(store.hostVersion?.version) ? TABS : TABS.filter((t) => t.id !== 'library')} onChange={setTab} />
+            <TabChoice label="Conversation details" selection={tab} options={library ? TABS : TABS.filter((t) => t.id !== 'library')} onChange={setTab} />
             <div key={tab} className="details-tab fade-in">
               {tab === 'details' ? (
                 <>

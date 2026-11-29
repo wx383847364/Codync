@@ -85,3 +85,53 @@ test('member activity, managed disk usage, and old session deletion', async () =
     await browser.close()
   }
 })
+
+
+/** 从群聊资料库取回 DeepSeek 工具原始块，避免把内联预览视为完整结果。 */
+test('DeepSeek tool results are downloadable without rewriting the original ACP content', async () => {
+  const { browser, page } = await attach()
+  const ids: string[] = []
+  try {
+    const { bot } = await api<{ bot: { id: string; cwd: string } }>(page, 'createBot', {
+      name: `DeepSeek fixture ${Date.now()}`, backend: 'dsh', connectors: [], skills: [], notify: false,
+      command: `python3 -u '${join(__dirname, '../../../host/tests/fixtures/team_agent.py')}'`,
+    })
+    ids.push(bot.id)
+    writeFileSync(join(bot.cwd, 'first-message'), '')
+    const original = {
+      content: [
+        { type: 'content', content: { type: 'text', text: '测试日志'.repeat(1_400) + '\n原样尾部  ' } },
+        { type: 'content', content: { type: 'image', mimeType: 'image/png', data: 'aW1hZ2U=' } },
+      ],
+    }
+    writeFileSync(join(bot.cwd, 'group-script.json'), JSON.stringify({
+      reply: 'DeepSeek exact final reply', activityTool: true, activityContent: original.content,
+    }))
+    const name = `DeepSeek output room ${Date.now()}`
+    const { bot: room } = await api<{ bot: { id: string } }>(page, 'createBot', { name, kind: 'group', members: [bot.id] })
+    ids.unshift(room.id)
+    await page.locator('.roster-row', { hasText: name }).click()
+    await api(page, 'send', { botId: room.id, text: 'Run the DeepSeek ACP output fixture.' })
+    await expect(page.getByRole('log').getByText('DeepSeek exact final reply', { exact: true })).toBeVisible()
+
+    const libraryButton = page.getByRole('button', { name: 'Library', exact: true })
+    if (!(await libraryButton.isVisible())) await page.locator('.title-pill').click()
+    await libraryButton.click()
+    await expect(page.getByText('DeepSeek tool result.json', { exact: true })).toBeVisible()
+    const library = await api<{ items: { kind: string; entryId: string; file: { id: string; name: string } }[] }>(
+      page, 'library', { botId: room.id },
+    )
+    const item = library.items.find(row => row.file?.name === 'DeepSeek tool result.json')
+    expect(item?.kind).toBe('file')
+    const result = await api<{ data: string; size: number }>(page, 'readFile', {
+      entryId: item!.entryId, fileId: item!.file.id, offset: 0,
+    })
+    const bytes = Buffer.from(result.data, 'base64')
+    expect(bytes.length).toBe(result.size)
+    expect(JSON.parse(bytes.toString('utf8'))).toEqual(original)
+  } finally {
+    // 清理只归属本测试的群及机器人。
+    for (const botId of ids) await api(page, 'deleteBot', { botId }).catch(() => {})
+    await browser.close()
+  }
+})

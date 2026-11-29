@@ -214,6 +214,8 @@ pub(crate) struct Conn {
     started: Instant,
     /// 每次打开都生成身份，拒绝删除重启后或同进程重新分配的旧 ACP ID。
     opened_sessions: HashMap<String, String>,
+    /// 只跟踪本进程实际打开并仍加载的会话，普通群共用 sid 时按群隔开。
+    group_material: HashMap<String, HashMap<String, crate::chat::group::SentContext>>,
     /// A `session/new` or `session/load` is waiting for its answer. Still set when a routine's time limit cut it short:
     /// the agent may then open that session, tools and all, under an id the host never learns (`drop_unanswered`).
     opening: bool,

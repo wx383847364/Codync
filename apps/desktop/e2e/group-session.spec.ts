@@ -449,7 +449,7 @@ test('capacity handoffs continue the original group dispatch in a new session', 
       await typeMessage(page, 'Seed context just below half')
       await expect(page.getByText('Below threshold', { exact: true })).toBeVisible()
       await expect(card.getByText('15K', { exact: true })).toBeVisible()
-      // 显示占比未到 70% 不触发主动推荐，容量不足的原派工仍可进入摘要。
+      // 使用量未达推荐档位的门槛，容量不足的原派工仍可进入摘要。
       await expect(card.getByRole('button', { name: 'Open new session' })).toHaveCount(0)
       await typeMessage(page, 'Seed context pressure')
       await expect(page.getByText('Pressure seeded', { exact: true })).toBeVisible()
@@ -457,9 +457,9 @@ test('capacity handoffs continue the original group dispatch in a new session', 
       await typeMessage(page, 'Continue the original group assignment')
       await expect(page.getByText('Waiting for a new session', { exact: false })).toBeVisible()
       await expect(card.getByText('29K', { exact: true })).toBeVisible()
-      await expect(page.locator('.group-context-chip')).toContainText('29K · 5.7%')
+      await expect(page.locator('.group-context-chip')).toContainText('29K · 96.7%')
       await overview.getByRole('button', { name: '1M', exact: true }).click()
-      await expect(page.locator('.group-context-chip')).toContainText('29K · 2.9%')
+      await expect(page.locator('.group-context-chip')).toContainText('29K · 96.7%')
       await expect(card.getByRole('button', { name: 'Open new session' })).toBeVisible()
       if (shared) {
         await expect(overview.getByText('Shares private sessions')).toBeVisible()
@@ -537,7 +537,7 @@ test('full group deletion removes the exclusive bot and keeps the copied group',
   }
 })
 
-/** 两处新开入口按显示档位的精确 70% 同步，普通群摘要仍只在私聊确认。 */
+/** 两处新开入口按推荐档位的精确 70% 同步，普通群摘要仍只在私聊确认。 */
 test('seventy percent recommendations open the same review from a closed sidebar', async () => {
   const { browser, page } = await attach()
   const workspace = mkdtempSync(join(tmpdir(), 'codync-session70-'))
@@ -572,14 +572,16 @@ test('seventy percent recommendations open the same review from a closed sidebar
       await overview.getByRole('button', { name: '256K', exact: true }).click()
       await typeMessage(page, 'Seed the usage below seventy percent')
       await expect(page.getByText('Below display threshold', { exact: true })).toBeVisible()
-      // 真实值仍差一个 token，不使用已经舍入到 70.0% 的界面文字判断。
-      await expect(page.locator('.group-context-chip')).toContainText('70.0%')
+      // 用量按 1M 模型窗口计算，新开推荐仍按选中的 256K 门槛精确判断。
+      await expect(page.locator('.group-context-chip')).toContainText('17.9%')
+      await expect(overview.locator('.group-context-reading')).toContainText('17.9%')
       await expect(page.getByRole('button', { name: 'Open new session', exact: true })).toHaveCount(0)
       await typeMessage(page, 'Seed exactly seventy percent')
       await expect(page.getByText('At display threshold', { exact: true })).toBeVisible()
       await expect(page.getByRole('button', { name: 'Open new session', exact: true })).toHaveCount(2)
       for (const basis of ['512K', '1M']) {
         await overview.getByRole('button', { name: basis, exact: true }).click()
+        await expect(page.locator('.group-context-chip')).toContainText('17.9%')
         await expect(page.getByRole('button', { name: 'Open new session', exact: true })).toHaveCount(0)
       }
       await overview.getByRole('button', { name: '256K', exact: true }).click()

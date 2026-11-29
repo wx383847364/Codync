@@ -352,6 +352,7 @@ impl Actor {
                     conn.loaded.insert(sid.clone(), Instant::now());
                     conn.session_slots.insert(sid.clone(), slot.map(str::to_owned));
                     // 重新加载后单独记录打开身份，历史条目不能借用新的打开记录。
+                    conn.group_material.remove(&sid);
                     conn.opened_sessions.insert(sid.clone(), uuid::Uuid::new_v4().to_string());
                     conn.renamed.insert(sid.clone(), renamed);
                     self.note_options(&sid, &res, Listing::Session);
@@ -390,6 +391,7 @@ impl Actor {
         let sid = res["sessionId"].as_str().ok_or_else(|| anyhow!("agent returned no sessionId"))?.to_owned();
         conn.loaded.insert(sid.clone(), Instant::now());
         conn.session_slots.insert(sid.clone(), slot.map(str::to_owned));
+        conn.group_material.remove(&sid);
         conn.opened_sessions.insert(sid.clone(), uuid::Uuid::new_v4().to_string());
         conn.renamed.insert(sid.clone(), renamed);
         let options = select_model(&conn.acp, &res, &sid, &self.cfg).await?;

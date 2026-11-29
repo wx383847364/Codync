@@ -22,6 +22,8 @@ public struct GroupEditorView: View {
     @State private var saving = false
     @State private var error: String?
     @State private var confirmDelete: Bot?
+    @State private var showingLibrary = false
+    @State private var viewingArtifact: ArtifactTarget?
 
     /// 由呈现端提供关闭状态，使关闭动画中的请求也不能触发跳转。
     public init(group: Bot, isPresented: @escaping () -> Bool = { true }) {
@@ -40,6 +42,7 @@ public struct GroupEditorView: View {
     }
     private var canSave: Bool { !members.isEmpty && !saving }
 
+    /// 成员和聊天文件同属群详情，资料库复用已有的下载与预览。
     public var body: some View {
         VStack(spacing: 0) {
             ModalHeader("Group chat") {
@@ -123,6 +126,19 @@ public struct GroupEditorView: View {
                     if model.hello?.groupResourceUsage == true {
                         GroupResourceUsageView(roomId: groupId)
                     }
+                    if model.hasLibrary {
+                        Button(L10n.tr("Library")) {
+                            // 展开当前群的文件，编辑草稿仍留在本页。
+                            withAnimation(Motion.layout) { showingLibrary.toggle() }
+                        }
+                        .buttonStyle(PressScale())
+                        if showingLibrary {
+                            LibraryView(botId: groupId) { artifact in
+                                // 使用该群原有的 Artifact 查看器。
+                                viewingArtifact = artifact
+                            }
+                        }
+                    }
                     if let error {
                         Text(L10n.tr(error)).font(.footnote).foregroundStyle(Palette.danger).transition(.opacity)
                     }
@@ -139,6 +155,7 @@ public struct GroupEditorView: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .background(Palette.background)
+        .codyncSheet(item: $viewingArtifact) { ArtifactView(target: $0) }
         .deleteBotConfirmation($confirmDelete) { dismiss() }
     }
 

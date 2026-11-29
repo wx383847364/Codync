@@ -13,11 +13,13 @@ else a generic "Bug fixes and improvements" line. Delete old sections.
 - 長按機器人即可複製模型、常駐指令及其他設定，並開啟全新對話。
 - 停止私聊或群組派工後，可修改原訊息並在同一個對話重新傳送。
 - 在群組中辨識由主機直接執行的派工，並從原派工查看結果和下載證據。
+- 群組上下文依模型的實際視窗顯示百分比，同一會話會引用先前已收到的任務原文與背景。
 
 ### en-US
 - Touch and hold a bot to copy its model, standing instructions and settings into a fresh chat.
 - Edit and resend a stopped request in the same private or group chat.
 - See which group assignments the Host runs directly, and open their results and evidence from the original card.
+- Group context percentages use the model’s actual window, and ongoing sessions reference task material already sent.
 
 ## 2.54.1
 

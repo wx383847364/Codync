@@ -431,7 +431,7 @@ test('relay compacts bounded background past fixed limits while preserving origi
     const prompts = readFileSync(join(workspace, '0', 'prompts.jsonl'), 'utf8')
     expect(prompts).toContain('There is no fixed group round, reply-count, or handoff-depth limit')
     expect(prompts).toContain('genuinely need the user')
-    // 检查真实ACP入参，而非仅看最终气泡；补充背景单独受预算，完整来源不裁切。
+    // 检查实际 ACP 提示，覆盖首次及整理后补发、同会话复用和背景预算。
     const requests = readFileSync(join(workspace, '0', 'prompt-requests.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { sessionId: string; prompt: { text: string }[] })
     const work = requests.filter((request) => !request.prompt[0].text.startsWith('/compact'))
     expect(work).toHaveLength(13)
@@ -441,9 +441,14 @@ test('relay compacts bounded background past fixed limits while preserving origi
     expect(work[0]?.prompt[0].text).not.toContain(directMention)
     expect(work[1]?.prompt[0].text).toContain(directMention)
     expect(work[2]?.prompt[0].text).not.toContain(directMention)
-    for (const request of work) {
-      expect(request.prompt[0].text).toContain(original)
-      const excerpt = request.prompt[0].text.split('Saved room progress excerpts')[1]?.split('Context estimates only:')[0] ?? ''
+    for (const [index, request] of work.entries()) {
+      const text = request.prompt[0].text
+      if (index < 2) expect(text).toContain(original)
+      else {
+        expect(text).not.toContain(`ROOT_REQUIREMENT_TAIL_${suffix}`)
+        expect(text).toContain('already provided in this session')
+      }
+      const excerpt = text.split('Saved room progress excerpts')[1]?.split('Context estimates only:')[0] ?? ''
       expect(Buffer.byteLength(excerpt, 'utf8')).toBeLessThanOrEqual(8_192)
       const background = /supplementary=(\d+)\/2048/.exec(request.prompt[0].text)
       expect(Number(background?.[1])).toBeLessThanOrEqual(2_048)

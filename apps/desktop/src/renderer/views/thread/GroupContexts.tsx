@@ -50,9 +50,9 @@ function compact(tokens: number) {
   return tokens === 1000000 ? '1M' : `${Number((tokens / 1000).toFixed(1))}K`
 }
 
-/** 统一计算成员行和聊天名字旁的占比，未知用量不冒充零。 */
-function percentage(used: number | null | undefined, total: number) {
-  return used == null ? null : `${(used / total * 100).toFixed(1)}%`
+/** 统一按实际窗口计算占比，任一读数缺失时省略百分比。 */
+function percentage(used: number | null | undefined, total: number | null | undefined) {
+  return used == null || total == null || total <= 0 ? null : `${(used / total * 100).toFixed(1)}%`
 }
 
 /** 成员列表和聊天名字旁共用一份用量快照，关闭侧栏仍可看消息标签。 */
@@ -190,7 +190,6 @@ export function GroupContexts({ room, panelVisible, openPanel, children }: {
           {!current.shared && roomId && store.hello?.sessionHistory && <SessionHistory botId={current.botId} roomId={roomId} />}
           <CardSection title={tr('Current context')}>
             <Text size="body">{current.used != null ? `${current.used.toLocaleString()} token` : tr(current.hasSession ? 'Usage not reported' : 'No session yet')}</Text>
-            <Text size="footnote" tone="secondary">{tr('Display basis')} · {compact(snapshot?.basis ?? 512000)} · {percentage(current.used, snapshot?.basis ?? 512000) ?? '—'}</Text>
             <Text size="footnote" tone="secondary">{tr('Actual model window')} · {current.size ? compact(current.size) : '—'} · {current.size ? percentage(current.used, current.size) ?? '—' : '—'}</Text>
             {current.shared ? <Text size="footnote" tone="secondary">{tr('This also starts a new private session')}</Text> : null}
           </CardSection>
@@ -246,7 +245,7 @@ export function useGroupContexts() {
   return useContext(Current)
 }
 
-/** 在现有成员列表的标题行设置全群显示基准。 */
+/** 在成员标题行设置新开会话的推荐档位。 */
 export function GroupContextHeading() {
   const state = useGroupContexts()
   const tr = useTr()
@@ -256,9 +255,9 @@ export function GroupContextHeading() {
       <Text size="footnote" weight="semibold">{tr('Member context')}</Text>
       {state.snapshot?.members[0]?.shared ? <Text size="caption" tone="secondary">{tr('Shares private sessions')}</Text> : null}
     </div>
-    <div className="group-context-bases" aria-label={tr('Display basis')} role="group">
+    <div className="group-context-bases" aria-label={tr('Open new session')} role="group">
       {bases.map(basis => <button key={basis} type="button" aria-pressed={(state.snapshot?.basis ?? 512000) === basis}
-        disabled={state.disabled} onClick={() => { /* 只更新全群显示档位。 */ void state.setBasis(basis) }}>{compact(basis)}</button>)}
+        disabled={state.disabled} onClick={() => { /* 只更新新开会话的推荐档位。 */ void state.setBasis(basis) }}>{compact(basis)}</button>)}
     </div>
   </div>
 }
@@ -278,21 +277,21 @@ export function GroupContextAction({ botId }: { botId: string }) {
     onClick={() => { /* 普通群的摘要打开对应私聊。 */ void state.openReview(member) }}><Icon name="arrow.clockwise" size={12} /> {tr('Open new session')}</Button>
 }
 
-/** 成员行的进度条跟随显示档，点读数可查看精确用量与实际模型窗口。 */
+/** 成员行按真实窗口绘制进度条，点读数查看精确用量。 */
 export function GroupContextReading({ bot }: { bot: Bot }) {
   const state = useGroupContexts()
   const tr = useTr()
   if (!state) return null
   const member = state.snapshot?.members.find(row => row.botId === bot.id)
-  const total = state.snapshot?.basis ?? 512000
+  const total = member?.size
   const percent = percentage(member?.used, total)
   return <button type="button" className="group-context-reading" disabled={!member}
     onClick={() => { /* 读数与机器人私聊入口独立。 */ state.inspect(bot.id) }}>
     <span>
       <strong>{member?.used == null ? '—' : compact(member.used)}</strong>
-      <small>{percent ?? tr(member?.hasSession === false ? 'No session yet' : member ? 'Usage not reported' : 'Unavailable')}</small>
+      <small>{percent ?? tr(member?.hasSession === false ? 'No session yet' : !member ? 'Unavailable' : member.used == null ? 'Usage not reported' : '—')}</small>
     </span>
-    {member?.used != null ? <span className="group-context-meter" aria-hidden="true">
+    {member?.used != null && total != null && total > 0 ? <span className="group-context-meter" aria-hidden="true">
       <span style={{ background: member.recommended ? 'var(--warning)' : avatarColor(bot.avatarColor), width: `${Math.min(100, member.used / total * 100)}%` }} />
     </span> : null}
   </button>
@@ -339,9 +338,10 @@ export function GroupContextChip({ botId }: { botId?: string | null }) {
   const snapshot = state?.snapshot
   const member = snapshot?.members.find(row => row.botId === botId)
   if (!state || !snapshot || !member) return null
+  const percent = percentage(member.used, member.size)
   return <>
     {member.used != null && <button type="button" className={`group-context-chip${member.recommended ? ' recommended' : ''}`} onClick={() => { /* 只点用量打开当前会话详情。 */ state.inspect(member.botId) }}>
-      {compact(member.used)} · {percentage(member.used, snapshot.basis)}
+      {compact(member.used)}{percent && ` · ${percent}`}
     </button>}
     {member.actualModelName && <span className="group-context-model">
       <span title={member.actualModelName}>{member.actualModelName}</span>

@@ -441,8 +441,8 @@ fn context_percent(used: u64, capacity: u64) -> String {
     format!("{}.{:01}%", tenths / 10, tenths % 10)
 }
 
-/// 当前基准显示真实占比并决定推荐提示，不改变模型的任务预算。
-pub(in crate::tui) fn context_reading(member: &Value, basis: u64) -> String {
+/// 按实际模型窗口显示占比，窗口未知时只显示已上报用量。
+pub(in crate::tui) fn context_reading(member: &Value) -> String {
     member["used"].as_u64().map_or_else(
         || {
             super::l10n::tr(if member["hasSession"] == false { "No session yet" } else { "Usage not reported" })
@@ -450,7 +450,11 @@ pub(in crate::tui) fn context_reading(member: &Value, basis: u64) -> String {
         },
         |used| {
             let tenths = (u128::from(used) + 50) / 100;
-            format!("{}.{:01}K · {}", tenths / 10, tenths % 10, context_percent(used, basis))
+            let amount = format!("{}.{:01}K", tenths / 10, tenths % 10);
+            match member["size"].as_u64().filter(|size| *size > 0) {
+                Some(size) => format!("{amount} · {}", context_percent(used, size)),
+                None => amount,
+            }
         },
     )
 }
@@ -465,7 +469,7 @@ pub(in crate::tui) fn context_action(member: &Value) -> bool {
 }
 
 impl App {
-    /// 键盘也能浏览全部成员及实际窗口，并选择显示档位。
+    /// 键盘也能查看成员的实际窗口占比，并选择新开会话的推荐档位。
     pub(in crate::tui) fn open_group_contexts(&mut self) {
         let Some((room, snapshot)) =
             self.group_contexts.as_ref().filter(|(room, _)| self.selected.as_ref() == Some(room))
@@ -482,7 +486,7 @@ impl App {
         for reading in snapshot["members"].as_array().into_iter().flatten() {
             let Some(bot) = reading["botId"].as_str() else { continue };
             let name = self.author_name(Some(bot));
-            let reading_text = context_reading(reading, basis);
+            let reading_text = context_reading(reading);
             // 确认后的等待状态跟随成员显示，不能从这里重复确认。
             let waiting = matches!(reading["handoff"]["phase"].as_str(), Some("approved" | "switched"));
             let label = if waiting {
@@ -500,7 +504,7 @@ impl App {
         let room = room.clone();
         self.overlays.push(super::app::Overlay::Fields(Box::new(Fields {
             title: "Member context".into(),
-            note: "← → choose a display basis or inspect a member. ↵ confirms.".into(),
+            note: "← → choose a new-session recommendation setting or inspect a member. ↵ confirms.".into(),
             choices,
             choice: [256_000, 512_000, 1_000_000].iter().position(|&size| size == basis).unwrap_or(1),
             inputs: Vec::new(),
