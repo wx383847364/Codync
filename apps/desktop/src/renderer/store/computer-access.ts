@@ -141,7 +141,8 @@ export class ComputerAccess extends Observable {
       await this.refresh(repair !== null)
       if (window.codync.platform === 'darwin' && permission !== 'portal'
         && result?.[permission] === false && this.screen?.[permission] !== true) {
-        this.guideManualPermission(permission, repair !== null)
+        // 录屏修复先让用户处理 macOS 的提示。系统会在用户从提示打开设置时写入条目。
+        this.guideManualPermission(permission, repair !== null, repair !== 'capture')
       }
     } catch (error) {
       this.actionError = message(error)
@@ -153,18 +154,18 @@ export class ComputerAccess extends Observable {
     } finally { this.busy = null; this.changed() }
   }
 
-  /** 恢复后复制安装路径，并让录屏列表重新加载本次授权请求产生的记录。 */
-  private guideManualPermission(permission: 'capture' | 'input', repair: boolean) {
+  /** 复制本机安装路径，需要直接回退时打开对应的系统设置。 */
+  private guideManualPermission(permission: 'capture' | 'input', repair: boolean, open = true) {
     const path = repair ? this.agent?.permissionPaths?.[permission] : undefined
     if (path) {
       window.codync.app.copy(path)
       this.copiedPermission = permission
     }
-    this.openSettings(permission, repair && permission === 'capture')
+    if (open) this.openSettings(permission, repair && permission === 'capture')
   }
 
   /** 打开对应的系统设置页，录屏恢复可以请求重新加载列表。 */
-  openSettings(permission: keyof typeof computerPermissionSettings, reload = false) {
+  openSettings(permission: keyof typeof computerPermissionSettings, reload = permission === 'capture' && this.copiedPermission === 'capture') {
     window.codync.app.openSettings(computerPermissionSettings[permission], reload)
   }
 }

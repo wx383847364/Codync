@@ -5,6 +5,7 @@ import { Button, Spinner } from '../../components/Controls'
 import { Icon } from '../../components/Icon'
 import { useTr } from '../../lib/use-language'
 
+/** 显示当前平台的权限步骤，并在 macOS 录屏修复后提示先处理系统弹窗。 */
 export function AccessSteps({ access, selection }: { access: ComputerAccess; selection?: AccessPage }) {
   const tr = useTr()
   const { screen, step, busy, helperReady } = access
@@ -34,6 +35,7 @@ export function AccessSteps({ access, selection }: { access: ComputerAccess; sel
         </AccessRow> : null}
         {mac ? <>
           {(!selection || selection === 'capture') ? <AccessRow large={selection !== undefined} title="Screen recording" icon="record.circle" detail="Lets Codync see your screen, including anything visible in your apps." done={helperReady && screen?.capture === true} active={step === 'capture'}>
+            {access.copiedPermission === 'capture' ? <p className="computer-access-inline-note">{tr('If macOS shows a screen recording prompt, click Open System Settings in that prompt first.')}</p> : null}
             {canRequest ? <SettingsHint path={access.agent?.permissionPaths?.capture} alternative={access.agent?.permissionPaths?.input} app="Codync" copied={access.copiedPermission === 'capture'} /> : null}
             {canRequest ? request('capture', 'Allow screen recording') : null}
             {recover('capture')}

@@ -103,12 +103,14 @@ test('repeated checks never request permissions; explicit actions and failures s
   const count = calls.length
   await access.recoverPermission('capture')
   assert.deepEqual(calls.slice(count), ['screenStatus', 'screenStatus'])
-  // 录屏授权失效时只清理录屏记录，已可用的控制权限继续保留。
+  // 录屏恢复优先等待系统提示，用户仍可手动打开与刷新录屏列表。
   capture = false
   input = true
   settings = ''
   await access.recoverPermission('capture')
   assert.deepEqual(calls.slice(-3), ['reset:capture', 'requestScreenPermission', 'screenStatus'])
+  assert.equal(settings, '')
+  access.openSettings('capture')
   assert.match(settings, /Privacy_ScreenCapture/)
   assert.equal(reloadSettings, true)
   assert.equal(access.screen?.input, true)

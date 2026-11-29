@@ -3,6 +3,7 @@
   "No registered tasks": "目前沒有已登記任務",
   "Repair and request access again": "修復並重新授權",
   "Path copied for {app}. Click +, then press ⌘⇧G and paste the path.": "已複製 {app} 的路徑。點選「＋」，按 ⌘⇧G，再貼上路徑。",
+  "If macOS shows a screen recording prompt, click Open System Settings in that prompt first.": "如果 macOS 顯示螢幕錄影提示，請先在該提示中按一下「打開系統設定」。",
   "If macOS names the screen helper, select it instead.": "如果 macOS 提示要授權的是螢幕助手，請選擇下面的 App。",
   "Build commit": "建置提交",
   "If it is missing, click + and select this app.": "如果清單中沒有這一項，請點選「＋」並選擇此 App。",

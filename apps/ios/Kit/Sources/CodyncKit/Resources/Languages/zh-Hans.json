@@ -3,6 +3,7 @@
   "No registered tasks": "暂无已登记任务",
   "Repair and request access again": "修复并重新授权",
   "Path copied for {app}. Click +, then press ⌘⇧G and paste the path.": "已复制 {app} 的路径。点「＋」，按 ⌘⇧G，再粘贴路径。",
+  "If macOS shows a screen recording prompt, click Open System Settings in that prompt first.": "如果 macOS 弹出录屏请求，请先点弹窗里的「打开系统设置」。",
   "If macOS names the screen helper, select it instead.": "如果 macOS 提示授权的是屏幕助手，请选择下面的应用。",
   "Build commit": "构建提交",
   "If it is missing, click + and select this app.": "如果列表里没有这一项，点击「＋」并选择此应用。",
