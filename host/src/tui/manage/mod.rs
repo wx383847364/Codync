@@ -29,7 +29,7 @@ mod when;
 
 pub use analytics::AnalyticsSheet;
 pub use dev_servers::{DevServer, DevServerSummary, DevServersSheet, LogsView, summary as dev_server_summary};
-pub use fields::{handoff_fields, section_fields};
+pub use fields::{handoff_fields, resend_fields, section_fields};
 pub use gear::{Gear, GearRow};
 pub use icons::icon_fields;
 pub use library::{ArtifactTitles, LibraryItem};
@@ -114,6 +114,11 @@ pub enum Reply {
     Auth(String),
     Setup,
     FieldsSaved,
+    /// 将重发结果限于提交它的编辑窗口。
+    StoppedMessageResent {
+        entry: String,
+        nonce: String,
+    },
     /// `renameSection` from a Fields sheet: saved like `FieldsSaved`, and the fold follows the name.
     SectionRenamed {
         from: String,
@@ -247,6 +252,12 @@ pub enum Submit {
     Import,
     /// A handoff card's text (the card's entry id).
     Handoff(String),
+    /// 停止消息的独立编辑稿和最近一次提交身份。
+    ResendStopped {
+        bot: String,
+        entry: String,
+        submission: Option<(String, String)>,
+    },
     GroupHandoff {
         delivery: String,
         revision: String,

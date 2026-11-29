@@ -1,6 +1,8 @@
 import Foundation
 
 public struct EntryData: Codable, Hashable, Sendable {
+    public var stoppedForResend: Bool?
+    public var resentAs: String?
     public var deliveryAttempt: Int?
     public var parentDeliveryId: String?
     public var deliveryId: String?

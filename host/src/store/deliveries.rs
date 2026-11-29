@@ -257,14 +257,32 @@ impl Delivery {
     }
 }
 
+/// 只有用户停止才开放重发，原因文本仅供派工卡展示。
+#[derive(Clone, Copy)]
+pub(crate) enum Cancellation<'a> {
+    UserStop,
+    Other(&'a str),
+}
+
+impl<'a> Cancellation<'a> {
+    /// 返回需要写入派工历史并用作状态摘要的原因。
+    fn detail(self) -> &'a str {
+        match self {
+            Self::UserStop => "群聊已停止",
+            Self::Other(detail) => detail,
+        }
+    }
+}
+
 /// 在配置更新或独立 Stop 的事务内取消指定成员相关投递，并同步刷新聚合卡。
 pub(super) fn cancel_in_transaction(
     c: &Connection,
     room: &str,
     target: Option<&str>,
-    reason: &str,
+    cancellation: Cancellation<'_>,
     include_host: bool,
 ) -> Result<(Vec<Delivery>, Vec<Entry>)> {
+    let reason = cancellation.detail();
     let mut changed = c.prepare(&format!("SELECT {COLS} FROM deliveries WHERE room_id=?1 AND (?2 IS NULL OR target_bot_id=?2 OR source_bot_id=?2) AND (?3 OR source_kind!=?4) AND status IN ('queued','claimed','started','paused')"))?
         .query_map(params![room,target,include_host,DIRECT],row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     let at = now_ms();
@@ -278,6 +296,23 @@ pub(super) fn cancel_in_transaction(
     let mut entries = completion::cards(c, changed.clone())?;
     for delivery in &changed {
         entries.extend(handoff::discard(c, delivery)?);
+    }
+    if matches!(cancellation, Cancellation::UserStop) {
+        // 同批派工仍有活跃成员时不能标记；已完成成员和所有旧卡片继续保留。
+        let roots = changed
+            .iter()
+            .filter(|delivery| !delivery.is_host_task())
+            .filter_map(|delivery| delivery.batch_root_id.as_deref())
+            .collect::<std::collections::BTreeSet<_>>();
+        for root in roots {
+            let active: bool = c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM deliveries WHERE room_id=?1 AND batch_root_id=?2 AND status IN ('queued','claimed','started','paused'))",
+                params![room, root], |row| row.get(0),
+            )?;
+            if !active && let Some(entry) = super::entries::mark_stopped(c, room, root)? {
+                entries.push(entry);
+            }
+        }
     }
     Ok((changed, entries))
 }
@@ -314,19 +349,7 @@ impl Store {
     pub fn post_group(&self, room: &str, data: &Value, targets: &[String]) -> Result<(Entry, Vec<Entry>)> {
         let mut c = self.db.locked();
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let nonce = data["clientNonce"].as_str().unwrap_or_default();
-        if !nonce.is_empty()
-            && let Some(entry) = tx
-                .query_row(
-                    &format!(
-                        "SELECT {} FROM entries WHERE bot_id=?1 AND json_extract(data,'$.clientNonce')=?2",
-                        super::entries::ENTRY_COLS
-                    ),
-                    params![room, nonce],
-                    super::entries::row_entry,
-                )
-                .optional()?
-        {
+        if let Some(entry) = super::entries::repeated_user_send(&tx, room, data)? {
             return Ok((entry, vec![]));
         }
         let raw: String = tx
@@ -390,15 +413,18 @@ impl Store {
         data["resolvedMentions"] = serde_json::json!(targets);
         let turn = tx.query_row("SELECT COALESCE(MAX(turn),0)+1 FROM entries WHERE bot_id=?", [room], |r| r.get(0))?;
         let entry = completion::entry(&tx, &uuid::Uuid::new_v4().to_string(), room, EntryKind::User, turn, &data)?;
-        let mut cards = Vec::new();
+        let mut changes = vec![entry.clone()];
         for target in targets {
             insert(&tx, &Delivery::speak(room, &entry.id, target))?;
         }
+        if let Some(original) = super::entries::accept_resend(&tx, &entry)? {
+            changes.push(original);
+        }
         if !targets.is_empty() {
-            cards.push(completion::card(&tx, &Delivery::speak(room, &entry.id, &targets[0]))?);
+            changes.push(completion::card(&tx, &Delivery::speak(room, &entry.id, &targets[0]))?);
         }
         tx.commit()?;
-        Ok((entry, cards))
+        Ok((entry, changes))
     }
 
     /// 幂等先于容量，容量与插入共用 IMMEDIATE 事务，重传不会受当前满额影响。
@@ -515,13 +541,14 @@ impl Store {
     }
 
     /// Stop 和移除先持久化取消，调用方随后才能停止执行；终态不被覆盖。
+    #[cfg(test)]
     pub fn cancel_deliveries(
         &self,
         room: &str,
         target: Option<&str>,
         reason: &str,
     ) -> Result<(Vec<Delivery>, Vec<Entry>)> {
-        self.cancel_deliveries_scoped(room, target, reason, true)
+        self.cancel_deliveries_scoped(room, target, Cancellation::Other(reason), true)
     }
 
     /// 配对设备停止普通群派工时，Host 程序保持原权限和状态。
@@ -529,12 +556,12 @@ impl Store {
         &self,
         room: &str,
         target: Option<&str>,
-        reason: &str,
+        cancellation: Cancellation<'_>,
         include_host: bool,
     ) -> Result<(Vec<Delivery>, Vec<Entry>)> {
         let mut c = self.db.locked();
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (changed, entries) = cancel_in_transaction(&tx, room, target, reason, include_host)?;
+        let (changed, entries) = cancel_in_transaction(&tx, room, target, cancellation, include_host)?;
         tx.commit()?;
         Ok((changed, entries))
     }

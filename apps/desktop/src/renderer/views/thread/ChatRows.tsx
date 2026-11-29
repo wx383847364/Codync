@@ -1,6 +1,6 @@
 import { FileDownloadCard } from './FileDownloadCard'
 import { ArtifactCard } from '../library/ArtifactCard'
-import { memo, useRef, useState } from 'react'
+import { memo, useRef, useState, type KeyboardEvent } from 'react'
 import { groupBotReactions, isGroup, isReplyable, type Bot, type Entry, type ReplyQuote } from '@shared/models'
 import { BotAvatar } from '../../components/Avatar'
 import { Button, IconButton } from '../../components/Controls'
@@ -47,7 +47,8 @@ export const ChatRow = memo(function ChatRow({ entry, groupStart, groupHandoffCa
     case 'user':
       return (
         <VStack align="flex-end" gap={4} className={groupStart ? 'chat-row group-start' : 'chat-row'}>
-          <UserBubble entry={entry} reply={reply} />
+          <UserBubble entry={entry} reply={reply}
+            allowResend={Boolean(onReply) && !chat?.stage?.archivedAt && !chat?.stage?.closedAt} />
           <ReactionsRow entry={entry} />
         </VStack>
       )
@@ -129,31 +130,115 @@ export function TimeSeparator({ date }: { date: number }) {
 
 const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
-export function UserBubble({ entry, reply }: { entry: Entry; reply?: () => void }) {
+/** 原消息提供就地编辑，底部输入框与本次编辑草稿独立。 */
+function UserBubble({ entry, reply, allowResend }: { entry: Entry; reply?: () => void; allowResend: boolean }) {
   const store = useStore()
+  const tr = useTr()
   const [hovering, setHovering] = useState(false)
+  const [draft, setDraft] = useState<string | null>(null)
+  const [sending, setSending] = useState(false)
+  const [resent, setResent] = useState(false)
+  const [error, setError] = useState('')
+  const submission = useRef<{ text: string; nonce: string } | null>(null)
+  const inFlight = useRef(false)
+  const editButton = useRef<HTMLDivElement>(null)
   const status = entry.data.status
+  const stopped = entry.data.stoppedForResend === true
+  const editable = allowResend && stopped && !entry.data.resentAs && !resent
+
+  /** 保留现有气泡复制行为。 */
   const copy = () => entry.data.text && window.codync.app.copy(entry.data.text)
+
+  /** 每次开始编辑原文，并清除上次取消时的错误。 */
+  function startEdit() {
+    setError('')
+    setDraft(entry.data.text ?? '')
+  }
+
+  /** 只关闭行内编辑，将键盘焦点交还给原操作。 */
+  function cancelEdit() {
+    setDraft(null)
+    requestAnimationFrame(() => editButton.current?.querySelector('button')?.focus())
+  }
+
+  const editing = draft !== null && (!entry.data.resentAs || sending)
+  const canSend = editable && !sending && (Boolean(draft?.trim()) || Boolean(entry.data.attachments?.length))
+
+  /** 仅在 Host 接受提交后退出编辑，失败时保留文字供重试。 */
+  async function submit() {
+    if (draft === null || !canSend || inFlight.current) return
+    inFlight.current = true
+    const text = draft.trim()
+    if (submission.current?.text !== text) submission.current = { text, nonce: crypto.randomUUID() }
+    setSending(true)
+    setError('')
+    try {
+      await store.resendStoppedMessage(entry, text, submission.current.nonce)
+      setResent(true)
+      setDraft(null)
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure))
+    } finally {
+      inFlight.current = false
+      setSending(false)
+    }
+  }
+
+  /** 键盘操作留在编辑器内，中文输入法确认不会触发重发。 */
+  function editKey(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.nativeEvent.isComposing) return
+    if (event.key === 'Escape' && !sending) {
+      event.stopPropagation()
+      cancelEdit()
+    } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault()
+      event.stopPropagation()
+      void submit()
+    }
+  }
+
   return (
-    <div className="message user" title={fullDate.format(entry.createdAt)} onMouseEnter={() => setHovering(true)} onMouseLeave={() => setHovering(false)}>
-      <div className="message-body">
+    <div className="message user" title={fullDate.format(entry.createdAt)}
+      onMouseEnter={() => setHovering(true)} onMouseLeave={() => setHovering(false)}>
+      <div className={editing ? 'message-body editing-stopped-message' : 'message-body'}>
         {entry.data.attachments?.length ? <AttachmentList attachments={entry.data.attachments} botId={entry.botId} /> : null}
-        {entry.data.text || entry.data.replyTo ? (
-          <Bubble
-            className="bubble user selectable"
-            reactions={reactionPick(store, entry)}
-            items={() => [
-              { title: 'Copy', icon: 'square.on.square', action: copy },
-              ...(reply ? [{ title: 'Reply', icon: 'arrowshape.turn.up.left', action: reply }] : []),
-            ]}
-          >
+        {editing ? (
+          <VStack gap={8} className="bubble user stopped-message-editor fade-in">
             {entry.data.replyTo ? <QuoteRow quote={entry.data.replyTo} /> : null}
-            {entry.data.text}
-          </Bubble>
-        ) : null}
-        {status && status !== 'sent' ? <UserStatus entry={entry} hovering={hovering} /> : null}
-        {/* Beside the bubble, inside its hover region: showing them never changes the height. */}
-        <MessageActions className="leading" visible={hovering} reactions={reactionPick(store, entry)} reply={reply} copy={copy} />
+            <label className="stopped-message-field">
+              <Text size="footnote" tone="secondary">{tr('Edit message')}</Text>
+              <textarea autoFocus value={draft ?? ''} readOnly={sending} rows={3}
+                onChange={(event) => setDraft(event.target.value)} onKeyDown={editKey} />
+            </label>
+            {error ? <Text as="span" size="footnote" tone="danger" role="alert">{tr(error)}</Text> : null}
+            <HStack gap={8} justify="flex-end">
+              <Button kind="secondary" disabled={sending} onClick={cancelEdit}>Cancel</Button>
+              <Button disabled={!canSend} onClick={submit}>{sending ? 'Sending…' : 'Send again'}</Button>
+            </HStack>
+          </VStack>
+        ) : <>
+          {entry.data.text || entry.data.replyTo ? (
+            <Bubble className="bubble user selectable" reactions={reactionPick(store, entry)}
+              items={() => [
+                { title: 'Copy', icon: 'square.on.square', action: copy },
+                ...(reply ? [{ title: 'Reply', icon: 'arrowshape.turn.up.left', action: reply }] : []),
+                ...(editable ? [{ title: 'Edit and resend', icon: 'pencil', action: startEdit }] : []),
+              ]}>
+              {entry.data.replyTo ? <QuoteRow quote={entry.data.replyTo} /> : null}
+              {entry.data.text}
+            </Bubble>
+          ) : null}
+          {stopped ? <div ref={editButton}>
+            <HStack gap={8}>
+              <Text size="footnote" tone="secondary">{tr('Stopped.')}</Text>
+              {editable ? <Button kind="secondary" onClick={startEdit}>
+                <HStack gap={5}><Icon name="pencil" size={12} />{tr('Edit and resend')}</HStack>
+              </Button> : null}
+            </HStack>
+          </div> : status && status !== 'sent' ? <UserStatus entry={entry} hovering={hovering} /> : null}
+          {/* 操作位于气泡侧边，显示时不改变消息高度。 */}
+          <MessageActions className="leading" visible={hovering} reactions={reactionPick(store, entry)} reply={reply} copy={copy} />
+        </>}
       </div>
     </div>
   )

@@ -159,6 +159,60 @@ async fn r_on_a_picked_message_replies_to_it() {
     assert!(app.typing && app.pick.is_none());
 }
 
+/// 选中原消息后 e 打开独立编辑器，取消保留草稿，回车发送同一来源。
+#[tokio::test]
+async fn stopped_message_key_edits_and_resends_without_touching_the_draft() {
+    use axum::{Json, Router, routing::post};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (seen, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    let router = Router::new().route(
+        "/api/resendStoppedMessage",
+        post(move |Json(data): Json<Value>| {
+            // 只接住终端发出的重发请求，由正常回包路径关闭对应窗口。
+            let _ = seen.send(data);
+            async { Json(json!({})) }
+        }),
+    );
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let (tx, mut replies) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = App::new(Client::new(&url, Some("token")), tx, url);
+    app.bots.insert("b".into(), Bot::parse(&json!({"id":"b","name":"Bot"})).unwrap());
+    app.selected = Some("b".into());
+    app.width = Width::Wide;
+    app.drafts.insert("b".into(), Editor::with("separate draft"));
+    let (bot, entry) = Entry::parse(&json!({
+        "id":"old", "botId":"b", "seq":1, "kind":"user",
+        "data":{"text":"original request", "stoppedForResend":true}
+    }))
+    .unwrap();
+    app.entries.entry(bot).or_default().insert(entry.seq, entry);
+    app.on_key(KeyEvent::from(KeyCode::Char('r')));
+    app.on_key(KeyEvent::from(KeyCode::Char('e')));
+    assert!(matches!(app.overlays.last(), Some(Overlay::Fields(f)) if f.inputs[0].ed.text == "original request"));
+    app.on_paste(" will be discarded");
+    app.on_key(KeyEvent::from(KeyCode::Esc));
+    assert!(app.overlays.is_empty());
+    app.on_key(KeyEvent::from(KeyCode::Char('e')));
+    app.on_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    app.on_paste("revised request");
+    app.on_key(KeyEvent::from(KeyCode::Enter));
+    app.on_paste(" must not alter the submission");
+    let request = tokio::time::timeout(Duration::from_secs(5), requests.recv()).await.unwrap().unwrap();
+    assert_eq!(request["botId"], "b");
+    assert_eq!(request["entryId"], "old");
+    assert_eq!(request["text"], "revised request");
+    assert!(request["clientNonce"].is_string());
+    assert!(matches!(app.overlays.last(), Some(Overlay::Fields(f)) if f.inputs[0].ed.text == "revised request"));
+    let answer = tokio::time::timeout(Duration::from_secs(5), replies.recv()).await.unwrap().unwrap();
+    app.on_msg(answer);
+    assert!(app.overlays.is_empty());
+    assert_eq!(app.drafts["b"].text, "separate draft");
+}
+
 #[tokio::test]
 async fn a_calls_messages_hide_behind_its_line() {
     let mut app = test_app();

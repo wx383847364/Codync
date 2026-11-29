@@ -236,6 +236,9 @@ impl Actor {
             }
         }
         self.clear_empty_capacity_handoff();
+        if self.turn.is_some() && !self.stop_requested && self.lane.chat == self.cfg.id {
+            self.stopped_user_entry = self.turn_entries.last().cloned();
+        }
         self.cancel_turn().await;
     }
 

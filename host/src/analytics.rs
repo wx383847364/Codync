@@ -94,6 +94,7 @@ pub enum Event {
     GroupContextPrepared,
     GroupContextCompacted,
     GroupMentionRejected,
+    StoppedMessageResent,
     TaskGroupCreated,
     PreviousStageReferenceRead,
     /// A turn moved on to the bot's next agent (`agent::fallback`).
@@ -205,6 +206,7 @@ impl Event {
             Self::GroupContextPrepared => "group_context_prepared",
             Self::GroupContextCompacted => "group_context_compacted",
             Self::GroupMentionRejected => "group_mention_rejected",
+            Self::StoppedMessageResent => "stopped_message_resent",
             Self::TaskGroupCreated => "task_group_created",
             Self::PreviousStageReferenceRead => "previous_stage_reference_read",
             Self::AgentFellBack => "agent_fell_back",

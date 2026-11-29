@@ -21,8 +21,8 @@ fun AppStore.command(method: String, body: JsonObject = JsonObject(emptyMap()), 
     if (!started) onFailure()
 }
 
-/** Takes in the bot or entry a command's reply carries, then shows it. */
-private suspend fun AppStore.receiveReply(response: JsonElement) {
+/** 合入命令返回的会话或消息记录，然后刷新镜像。 */
+internal suspend fun AppStore.receiveReply(response: JsonElement) {
     response.jsonObject["bot"]?.let { value ->
         withContext(Dispatchers.IO) { requireNotNull(database).receive(HostClient.decode(value.jsonObject)) }
     }

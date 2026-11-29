@@ -82,6 +82,21 @@ pub fn valid_members(store: &Store, group_id: &str, ids: &[String]) -> Result<Ve
     Ok(out)
 }
 
+/// 解析仍存在的群成员，普通发送和编辑后的 @ 解析使用同一组成员。
+pub(crate) fn member_configs(store: &Store, group: &BotConfig) -> Result<Vec<BotConfig>> {
+    Ok(group
+        .members
+        .iter()
+        // 成员读取失败时上报，只有已删除的成员从当前路由排除。
+        .map(|id| store.bot(id))
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
+        .flatten()
+        .filter(|row| !row.deleted)
+        .map(|row| row.config)
+        .collect())
+}
+
 /// A group whose members are exactly `members`.
 /// 普通群按成员和默认接收人复用，会话群通过独立入口创建。
 pub fn with_members(store: &Store, members: &[String], leader: Option<&str>) -> Result<Option<String>> {
@@ -100,9 +115,9 @@ pub fn with_members(store: &Store, members: &[String], leader: Option<&str>) -> 
     }))
 }
 
-/// 持久取消该群当前已接受的投递，再由 Hub 按投递 ID 停止对应执行。
-pub fn stop(hub: &Hub, group: &str) -> Result<()> {
-    hub.cancel_deliveries(group, None, "群聊已停止")
+/// 持久取消该群已接受的投递；当前设备权限决定是否能停止本机登记程序。
+pub fn stop(hub: &Hub, group: &str, include_host: bool) -> Result<()> {
+    hub.stop_group_deliveries(group, include_host)
 }
 
 /// 将显式引导交给指定成员串行校验；actor 保留当前回合的唯一所有权。

@@ -212,6 +212,14 @@ impl App {
                     self.unfolded.insert(e.id);
                 }
             }
+            KeyCode::Char('e') if picked.as_ref().is_some_and(super::Entry::can_resend) => {
+                if self.bot().and_then(|bot| bot.stage.as_ref()).is_some_and(crate::store::StageGroup::read_only) {
+                    self.flash("Stage closed");
+                } else if let Some(entry) = picked {
+                    self.overlays
+                        .push(super::Overlay::Fields(Box::new(crate::tui::manage::resend_fields(&id, &entry))));
+                }
+            }
             KeyCode::Char('e') if picked.as_ref().is_some_and(|e| e.data["handoff"]["status"] == "draft") => {
                 if let Some(e) = picked {
                     self.overlays.push(super::Overlay::Fields(Box::new(crate::tui::manage::handoff_fields(&e))));

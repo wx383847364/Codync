@@ -58,6 +58,91 @@ pub fn checked(text: &str, mentions: &[Mention], members: &[String]) -> Result<V
     Ok(ordered)
 }
 
+/// 保留未被编辑的成员和文件身份，改过的 @ 交给正常名称路由重新解析。
+pub(crate) fn after_edit(old: &str, new: &str, bindings: Vec<Mention>, members: &[BotConfig]) -> Vec<Mention> {
+    if old == new || bindings.is_empty() {
+        return bindings;
+    }
+    // 以 UTF-16 为偏移对齐首尾；编辑两侧时，用正文中唯一存活的原标签定位中间引用。
+    let old_units: Vec<u16> = old.encode_utf16().collect();
+    let new_units: Vec<u16> = new.encode_utf16().collect();
+    let prefix = old_units.iter().zip(&new_units).take_while(|(a, b)| a == b).count();
+    let suffix =
+        old_units[prefix..].iter().rev().zip(new_units[prefix..].iter().rev()).take_while(|(a, b)| a == b).count();
+    let old_mask = masked(old);
+    let new_mask = masked(new);
+    bindings
+        .into_iter()
+        // 只信任合法范围和可明确定位的片段；重名成员已经选择的身份随原标签保留。
+        .filter_map(|mut binding| {
+            let old_from = byte_offset(old, binding.start)?;
+            let old_to = byte_offset(old, binding.end)?;
+            let label = old.get(old_from..old_to)?;
+            if binding.end > prefix {
+                if binding.start >= old_units.len() - suffix {
+                    binding.start = new_units.len() - (old_units.len() - binding.start);
+                    binding.end = new_units.len() - (old_units.len() - binding.end);
+                } else {
+                    let at = unique_tag(old, new, label)?;
+                    binding.start = new[..at].encode_utf16().count();
+                    binding.end = binding.start + label.encode_utf16().count();
+                }
+            }
+            let from = byte_offset(new, binding.start)?;
+            let to = byte_offset(new, binding.end)?;
+            if !same_tag_context((old, old_from, old_to), (new, from, to))
+                || (new_mask.get(from) == Some(&true) && old_mask.get(old_from) != Some(&true))
+                || (binding.bot_id.is_some() && extends_member_name((old, old_from, old_to), (new, from, to), members))
+                || (binding.workspace_file.is_some() && !file_suffix(old, old_to) && file_suffix(new, to))
+            {
+                return None;
+            }
+            Some(binding)
+        })
+        .collect()
+}
+
+/// 两侧同时修改时，重复标签的位置不能仅凭文本猜测。
+fn unique_tag(old: &str, new: &str, label: &str) -> Option<usize> {
+    if label.is_empty() || old.match_indices(label).nth(1).is_some() {
+        return None;
+    }
+    let mut matches = new.match_indices(label);
+    let (at, _) = matches.next()?;
+    matches.next().is_none().then_some(at)
+}
+
+/// 按普通 @ 路由的词边界处理，邻接汉字可作为自然语言正文。
+fn same_tag_context(
+    (old, old_start, old_end): (&str, usize, usize),
+    (new, new_start, new_end): (&str, usize, usize),
+) -> bool {
+    let previous = new[..new_start].chars().next_back();
+    let next = new[new_end..].chars().next();
+    (previous == old[..old_start].chars().next_back() || !previous.is_some_and(handle_char))
+        && (next == old[old_end..].chars().next() || !next.is_some_and(handle_char))
+}
+
+/// 文件名追加扩展名或后缀表示更换了引用，句末标点不属于文件名。
+fn file_suffix(text: &str, end: usize) -> bool {
+    let mut tail = text[end..].chars();
+    tail.next().is_some_and(|ch| matches!(ch, '.' | '-' | '/'))
+        && tail.next().is_some_and(|ch| ch.is_alphanumeric() || ch == '_')
+}
+
+/// 多词成员名可能跨过保留的词间空格；新增的完整名字优先于原来的短名。
+fn extends_member_name(
+    (old, old_start, old_end): (&str, usize, usize),
+    (new, new_start, new_end): (&str, usize, usize),
+    members: &[BotConfig],
+) -> bool {
+    members.iter().any(|member| {
+        let name = member.name.trim();
+        matching_end(new, new_start + 1, name).is_some_and(|end| end > new_end)
+            && matching_end(old, old_start + 1, name).is_none_or(|end| end <= old_end)
+    })
+}
+
 /// 标记代码、引用、链接和邮箱；只标记字节，不重排或改写原文。
 fn masked(text: &str) -> Vec<bool> {
     let bytes = text.as_bytes();
@@ -156,13 +241,18 @@ fn words(text: &str) -> Vec<(usize, &str)> {
     out
 }
 
+/// ASCII 字母、数字和下划线可连接普通的 @ 名称。
+fn handle_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || ch == '_'
+}
+
 /// 匹配名称时使用原始字符串的字符边界，避免 Unicode 小写扩展改变字节偏移。
 fn matching_end(text: &str, start: usize, handle: &str) -> Option<usize> {
     let wanted = handle.to_lowercase();
     for end in text[start..].char_indices().map(|(i, ch)| start + i + ch.len_utf8()) {
         let candidate = text[start..end].to_lowercase();
         if candidate == wanted {
-            return text[end..].chars().next().is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_')).then_some(end);
+            return text[end..].chars().next().is_none_or(|ch| !handle_char(ch)).then_some(end);
         }
         if candidate.len() > wanted.len() {
             break;
@@ -207,7 +297,7 @@ pub(crate) fn route(
         if mask[at] {
             continue;
         }
-        if at > 0 && text[..at].chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
+        if at > 0 && text[..at].chars().next_back().is_some_and(handle_char) {
             continue;
         }
         let start = at + 1;
@@ -269,6 +359,61 @@ mod tests {
             assert!(mask[at], "unmasked at {at}");
         }
         assert!(!masked("@all")[0]);
+    }
+
+    /// 同时改动提及两侧时，唯一旧标签仍保留身份和正确的 UTF-16 偏移。
+    #[test]
+    fn edits_on_both_sides_keep_the_original_identity() {
+        let bound = Mention { bot_id: Some("selected".into()), start: 2, end: 5, workspace_file: None };
+        let file = Mention {
+            bot_id: None,
+            start: 11,
+            end: 19,
+            workspace_file: Some(super::super::workspace_files::Reference {
+                workspace: "ws".into(),
+                path: "spec.md".into(),
+            }),
+        };
+        let mentions = after_edit(
+            "先 @旧名 查阅文档 @spec.md 再回信",
+            "马上 😀 @旧名 查阅文档 @spec.md 然后派工",
+            vec![bound, file],
+            &[],
+        );
+        assert_eq!(mentions.len(), 2);
+        assert_eq!(mentions[0].bot_id.as_deref(), Some("selected"));
+        assert_eq!((mentions[0].start, mentions[0].end), (6, 9));
+        assert_eq!(mentions[1].workspace_file.as_ref().unwrap().path, "spec.md");
+        assert_eq!((mentions[1].start, mentions[1].end), (15, 23));
+    }
+
+    /// 中文相邻正文可编辑，文件名追加扩展名时则解除旧引用。
+    #[test]
+    fn adjacent_chinese_prose_and_filename_extensions_are_distinguished() {
+        let bot = Mention { bot_id: Some("selected".into()), start: 1, end: 4, workspace_file: None };
+        let kept = after_edit("请@旧名执行", "让@旧名核对", vec![bot], &[]);
+        assert_eq!(kept[0].bot_id.as_deref(), Some("selected"));
+        let file = Mention {
+            bot_id: None,
+            start: 0,
+            end: 8,
+            workspace_file: Some(super::super::workspace_files::Reference {
+                workspace: "ws".into(),
+                path: "spec.md".into(),
+            }),
+        };
+        assert_eq!(after_edit("@spec.md wait", "@spec.md.bak wait", vec![file], &[]), Vec::<Mention>::new());
+    }
+
+    /// 添加带空格的全名时，短名的旧绑定不能遮住新接收人。
+    #[test]
+    fn extending_the_name_releases_the_short_binding() {
+        let bound = Mention { bot_id: Some("short".into()), start: 0, end: 6, workspace_file: None };
+        let member: BotConfig = serde_json::from_value(
+            serde_json::json!({"id":"long","name":"Alice Chen","backend":"claude","cwd":"/tmp"}),
+        )
+        .unwrap();
+        assert_eq!(after_edit("@Alice wait", "@Alice Chen wait", vec![bound], &[member]), Vec::<Mention>::new());
     }
 
     /// UTF-16 校验拒绝切断代理对，并与正文裁剪同步换算。
