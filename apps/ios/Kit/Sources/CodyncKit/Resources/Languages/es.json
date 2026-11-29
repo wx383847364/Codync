@@ -4,6 +4,7 @@
   "Run task": "Ejecutar tarea",
   "Repair and request access again": "Reparar y volver a solicitar acceso",
   "Path copied for {app}. Click +, then press ⌘⇧G and paste the path.": "Ruta de {app} copiada. Haz clic en +, pulsa ⌘⇧G y pega la ruta.",
+  "If macOS shows a screen recording prompt, click Open System Settings in that prompt first.": "Si macOS muestra un aviso de grabación de pantalla, haz clic primero en «Abrir Ajustes del Sistema» en ese aviso.",
   "If macOS names the screen helper, select it instead.": "Si macOS indica el asistente de pantalla, selecciona ese asistente.",
   "Build commit": "Commit de compilación",
   "If it is missing, click + and select this app.": "Si no aparece, haz clic en + y selecciona esta app.",

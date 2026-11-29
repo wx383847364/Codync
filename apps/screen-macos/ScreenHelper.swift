@@ -25,6 +25,7 @@ final class ScreenHelper {
         badge.onDisconnect = { [unowned self] in closeAll() }
     }
 
+    /// 启动 Host 连接并监测授权变化，录屏授权生效后由 launchd 用新进程接管。
     func start() {
         let captureAtLaunch = CGPreflightScreenCaptureAccess()
         link.start()
@@ -32,6 +33,7 @@ final class ScreenHelper {
             MainActor.assumeIsolated { self?.sendStatus() }
         }
         // Permission grants don't notify: poll, cheaply, and report changes.
+        // 轮询只检查状态。用户显式请求授权时才调用会触发系统提示的接口。
         Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(3))
@@ -39,7 +41,7 @@ final class ScreenHelper {
                 // A process keeps the screen-recording answer it saw at launch, so a grant made
                 // while we run never shows up here. Ask a fresh process; once it's granted, quit
                 // and let launchd (KeepAlive) start us again with capture working.
-                if !captureAtLaunch, await Self.captureGrantedNow() {
+                if !captureAtLaunch, (try? await ScreenPermissions.captureProcess(.probe)) == true {
                     self?.closeAll()
                     exit(0)
                 }
@@ -47,11 +49,12 @@ final class ScreenHelper {
         }
     }
 
+    /// 处理 Host 的屏幕助手请求，授权请求返回前同步更新权限状态。
     private func handle(_ method: String, _ p: [String: Any]) async throws -> Any {
         switch method {
         case "requestPermission":
             guard let permission = p["permission"] as? String else { throw HelperError("permission is required") }
-            try ScreenPermissions.request(permission)
+            try await ScreenPermissions.request(permission)
             sendStatus()
             return [String: Any]()
         case "answer":
@@ -127,18 +130,6 @@ final class ScreenHelper {
         badge.update(viewers: 0)
     }
 
-    /// Runs this binary with `--probe-capture`: a new process reads the current grant.
-    private static func captureGrantedNow() async -> Bool {
-        guard let exe = Bundle.main.executableURL else { return false }
-        let p = Process()
-        p.executableURL = exe
-        p.arguments = ["--probe-capture"]
-        return await withCheckedContinuation { c in
-            p.terminationHandler = { c.resume(returning: $0.terminationStatus == 0) }
-            do { try p.run() } catch { c.resume(returning: false) }
-        }
-    }
-
     private func display(_ v: Any?) -> CGDirectDisplayID {
         (v as? NSNumber)?.uint32Value ?? CGMainDisplayID()
     }
@@ -173,9 +164,14 @@ final class ScreenHelper {
 enum ScreenHelperMain {
     @MainActor static var helper: ScreenHelper?
 
+    /// 运行一次性录屏权限操作或启动常驻的屏幕助手。
     @MainActor
     static func main() {
-        if CommandLine.arguments.contains("--probe-capture") { exit(CGPreflightScreenCaptureAccess() ? 0 : 1) }
+        switch CommandLine.arguments.dropFirst().first.flatMap(ScreenPermissions.CaptureAction.init(rawValue:)) {
+        case .probe: exit(CGPreflightScreenCaptureAccess() ? 0 : 1)
+        case .request: exit(CGRequestScreenCaptureAccess() ? 0 : 1)
+        case nil: break
+        }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let helper = ScreenHelper()

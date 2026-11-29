@@ -4,6 +4,7 @@
   "Run task": "タスクを実行",
   "Repair and request access again": "修復してアクセスを再要求",
   "Path copied for {app}. Click +, then press ⌘⇧G and paste the path.": "{app} のパスをコピーしました。「＋」をクリックし、⌘⇧G を押して貼り付けてください。",
+  "If macOS shows a screen recording prompt, click Open System Settings in that prompt first.": "macOS が画面収録の確認を表示した場合は、まずその確認画面の「システム設定を開く」をクリックしてください。",
   "If macOS names the screen helper, select it instead.": "macOS が画面ヘルパーを指定した場合は、そちらを選択してください。",
   "Build commit": "ビルドコミット",
   "If it is missing, click + and select this app.": "表示されない場合は「＋」をクリックしてこのアプリを選択してください。",
