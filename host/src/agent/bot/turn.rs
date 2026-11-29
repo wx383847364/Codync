@@ -257,9 +257,9 @@ impl Actor {
             "<session-handoff>\nThe user's private handoff from the previous session.\n{summary}\n</session-handoff>\n\n{text}"
         ));
         self.private_group_summary_key = private_handoff.as_ref().and(private_handoff_key);
-        let text = private_prompt.as_deref().unwrap_or(text);
+        let text = self.group_prompt(&sid, private_prompt.as_deref().unwrap_or(text));
         let prompt =
-            if std::mem::take(&mut self.raw_prompt) { text.to_owned() } else { self.compose(&sid, text).await? };
+            if std::mem::take(&mut self.raw_prompt) { text.into_owned() } else { self.compose(&sid, &text).await? };
         self.hub.set_runtime(&self.id(), |r| r.activity = "Thinking…".into());
         self.retire_delivery_session(&sid).await;
         // 归档可能等待执行器。发送原任务前再检查是否被用户停止或撤销。
@@ -348,6 +348,9 @@ impl Actor {
         // 持久暂停可能先于 actor 收到取消命令，旧回合仍应按中断清理。
         self.stop_requested |= paused_delivery;
         let stopped = self.stop_requested || matches!(&done, Ok(v) if v["stopReason"] == "cancelled");
+        if !stopped && matches!(&done, Ok(v) if v["stopReason"] == "end_turn") {
+            self.confirm_group_material();
+        }
         self.close_attempt(stopped || done.is_err());
         let mut final_text = None;
         let mut reply_entry = None;

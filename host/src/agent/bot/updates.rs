@@ -1,7 +1,7 @@
 //! Agent → client: `session/update`s, permission requests and streamed text mapped onto entries.
 
 use super::fast_mode::Listing;
-use super::tool_entry::{activity, mark_bookkeeping, merge_tool_content};
+use super::tool_entry::{activity, mark_bookkeeping, merge_tool_content, record_tool_content};
 use super::{Actor, Reacted, Seg, SegKind};
 use crate::agent::acp::{self, Incoming};
 use crate::hub::BotStatus;
@@ -49,7 +49,7 @@ impl Actor {
                     && params["sessionId"].as_str() == self.turn_session.as_deref()
                     && self.turn.is_some()
                 {
-                    self.on_update(&params["update"]);
+                    self.on_update(&params["update"]).await;
                 }
             }
             Some(Incoming::Request { id, method, params }) => {
@@ -75,7 +75,7 @@ impl Actor {
     }
 
     /// 将当前回合的 ACP 更新记入聊天，工具开始时划清进度与结果的边界。
-    pub(super) fn on_update(&mut self, u: &Value) {
+    async fn on_update(&mut self, u: &Value) {
         // 原生整理的文本可能含其他聊天，只处理使用量和压缩完成事件。
         if self.group_compaction.is_some()
             && !matches!(u["sessionUpdate"].as_str(), Some("usage_update" | "compaction_update"))
@@ -86,8 +86,13 @@ impl Actor {
         let turn = self.turn.unwrap_or(0);
         match u["sessionUpdate"].as_str().unwrap_or_default() {
             "agent_message_chunk" => {
-                let t = acp::content_text(&u["content"]);
+                let content = &u["content"];
+                let t = acp::content_text(content);
                 self.append(SegKind::Text, &t);
+                // 官方 ACP 也可返回图片，完整块作为聊天文件保留。
+                if self.cfg.backend == "dsh" && content["type"] == "image" {
+                    self.record_deepseek_reply(turn, content.clone()).await;
+                }
                 self.set_activity("Writing a reply…");
             }
             "agent_thought_chunk" => {
@@ -111,11 +116,14 @@ impl Actor {
                     "diffs": [],
                     "locations": u["locations"].clone(),
                 });
-                merge_tool_content(&mut data, &u["content"]);
+                let saved = record_tool_content(&self.cfg.backend, &self.lane.chat, &mut data, u).await;
                 mark_bookkeeping(&self.cfg, self.renamed(), &mut data);
                 crate::chat::memory::turns::touched(&self.hub, &self.cfg, &data);
                 let working = activity(&data, self.renamed()).to_owned();
                 if let Some(e) = self.add(EntryKind::Tool, turn, data) {
+                    if let Some(mut saved) = saved {
+                        saved.commit();
+                    }
                     self.publish_delivery_activity(&e);
                     self.tools.insert(tool_id, e.id);
                 }
@@ -139,12 +147,16 @@ impl Actor {
                 if !u["locations"].is_null() {
                     e.data["locations"] = u["locations"].clone();
                 }
-                merge_tool_content(&mut e.data, &u["content"]);
+                let saved = record_tool_content(&self.cfg.backend, &self.lane.chat, &mut e.data, u).await;
                 mark_bookkeeping(&self.cfg, self.renamed(), &mut e.data);
                 crate::chat::memory::turns::touched(&self.hub, &self.cfg, &e.data);
                 let working = (e.data["status"] == "in_progress").then(|| activity(&e.data, self.renamed()).to_owned());
-                self.hub.set_entry(&e.id, &e.data);
-                self.publish_delivery_activity(&e);
+                if let Some(updated) = self.hub.set_entry(&e.id, &e.data) {
+                    if let Some(mut saved) = saved {
+                        saved.commit();
+                    }
+                    self.publish_delivery_activity(&updated);
+                }
                 if let Some(working) = working {
                     self.set_activity(&working);
                 }

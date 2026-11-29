@@ -246,6 +246,17 @@ impl Store {
         Ok(st.query_map(params![bot_id, limit], row_entry)?.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// 只列可以选作阶段证据的正式群回复，原始工具档案不占候选条数。
+    pub(crate) fn stage_file_messages(&self, room: &str, limit: i64) -> Result<Vec<Entry>> {
+        let db = self.db.locked();
+        let mut query = db.prepare(&format!(
+            "SELECT {ENTRY_COLS} FROM entries WHERE bot_id=?1 AND kind='agent'
+                AND json_extract(data,'$.final')=1 AND {NOT_REMOVED}
+                AND json_array_length(data,'$.files') > 0 ORDER BY seq DESC LIMIT ?2"
+        ))?;
+        Ok(query.query_map(params![room, limit], row_entry)?.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// 精确查找本群已分享的文件，固定证据不依赖界面列表的页大小。
     pub(crate) fn stage_shared_file(&self, room: &str, id: &str) -> Result<Option<crate::chat::files::SharedFile>> {
         let db = self.db.locked();

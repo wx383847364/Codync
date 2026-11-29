@@ -121,6 +121,13 @@ impl Actor {
     /// `context`), a harness that got them in its first message gets them again, and the chat shows the summary.
     pub(super) fn compacted(&mut self, id: &str, summary: Option<String>) {
         let Some(sid) = self.turn_session.clone() else { return };
+        // 整理可能改写此前的会话内容，旧提示和本轮待确认记录均须重新建立。
+        if let Some(conn) = self.conn.as_mut() {
+            conn.group_material.remove(&sid);
+        }
+        if let Some(packet) = self.active_delivery.as_mut().and_then(|active| active.prompt_context.as_mut()) {
+            packet.sent_open = None;
+        }
         match context::bump_epoch(&self.hub.store, &self.cfg.id, &sid, id) {
             Ok(true) => {}
             // The same compaction reported again; Claude's adapter carries the summary on one of its reports.

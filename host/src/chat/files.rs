@@ -146,7 +146,7 @@ pub fn snapshot(
     let mut input = open_regular(&source)?;
     let before = input.metadata()?;
     ensure!(before.len() <= MAX_FILE, "file exceeds 100 MiB");
-    write_snapshot(root, uuid::Uuid::new_v4(), display, &mut input, cancelled, |input, size| {
+    write_snapshot(root, uuid::Uuid::new_v4(), display, &mut input, cancelled, MAX_FILE, |input, size| {
         let after = input.metadata()?;
         ensure!(
             size == before.len() && after.len() == before.len() && after.modified()? == before.modified()?,
@@ -156,10 +156,13 @@ pub fn snapshot(
     })
 }
 
-/// 手工确认的交接以同一不可变快照格式保存，不需要另建临时源文件。
+/// 已在内存中的完整内容沿用不可变快照格式，大小按输入本身确定。
 pub(crate) fn snapshot_bytes(root: &Path, display: &str, mut bytes: &[u8]) -> Result<Snapshot> {
     std::fs::create_dir_all(root).context("creating the shared file folder")?;
-    write_snapshot(root, uuid::Uuid::new_v4(), name(display)?, &mut bytes, &AtomicBool::new(false), |_, _| Ok(()))
+    let length = u64::try_from(bytes.len())?;
+    write_snapshot(root, uuid::Uuid::new_v4(), name(display)?, &mut bytes, &AtomicBool::new(false), length, |_, _| {
+        Ok(())
+    })
 }
 
 /// 复制已发布的固定文件，保留引用 ID，并核对新群副本的字节和哈希。
@@ -173,6 +176,7 @@ pub(crate) fn copy_shared(room: &str, next: &str, meta: &SharedFile) -> Result<S
         name(&meta.name)?,
         &mut input,
         &AtomicBool::new(false),
+        meta.size,
         |_, _| Ok(()),
     )?;
     ensure!(
@@ -195,7 +199,7 @@ pub(crate) fn readable_path(room: &str, meta: &SharedFile) -> Result<PathBuf> {
 pub(crate) fn verify_shared(room: &str, meta: &SharedFile) -> Result<PathBuf> {
     let path = readable_path(room, meta)?;
     let mut file = open_regular(&path)?;
-    let (size, digest) = copy(&mut file, &mut std::io::sink(), &AtomicBool::new(false))?;
+    let (size, digest) = copy(&mut file, &mut std::io::sink(), &AtomicBool::new(false), meta.size)?;
     ensure!(
         size == meta.size && digest == meta.sha256,
         "Evidence file {} no longer matches its saved version.",
@@ -211,6 +215,7 @@ fn write_snapshot<R: std::io::Read>(
     display: String,
     input: &mut R,
     cancelled: &AtomicBool,
+    limit: u64,
     check: impl FnOnce(&mut R, u64) -> Result<()>,
 ) -> Result<Snapshot> {
     // 后台只写已有目录。群删除之后，即使复制任务迟到也无法重新创建资源目录。
@@ -224,7 +229,7 @@ fn write_snapshot<R: std::io::Read>(
         committed: false,
     };
     let mut output = OpenOptions::new().write(true).create_new(true).open(&partial)?;
-    let (size, digest) = copy(input, &mut output, cancelled)?;
+    let (size, digest) = copy(input, &mut output, cancelled, limit)?;
     owned.meta.size = size;
     check(input, size)?;
     output.sync_all()?;
@@ -236,10 +241,12 @@ fn write_snapshot<R: std::io::Read>(
     Ok(owned)
 }
 
+/// 写入并校验原始字节，读取更多字节意味着源文件已增长或超过发布限制。
 fn copy(
     input: &mut impl std::io::Read,
     output: &mut impl std::io::Write,
     cancelled: &AtomicBool,
+    limit: u64,
 ) -> Result<(u64, String)> {
     let mut hash = Sha256::new();
     let mut size = 0;
@@ -251,7 +258,7 @@ fn copy(
             break;
         }
         size += count as u64;
-        ensure!(size <= MAX_FILE, "file exceeds 100 MiB");
+        ensure!(size <= limit, "file exceeds the expected size limit ({limit} bytes)");
         output.write_all(&buffer[..count])?;
         hash.update(&buffer[..count]);
     }
@@ -268,8 +275,9 @@ pub fn digest_hex(bytes: &[u8]) -> String {
     value
 }
 
+/// 每次只读固定大小的分片，大小使用可信元数据并与实际文件核对。
 pub fn read(root: &Path, meta: &SharedFile, offset: u64) -> Result<Vec<u8>> {
-    ensure!(meta.size <= MAX_FILE && offset <= meta.size, "invalid file offset or size");
+    ensure!(offset <= meta.size, "invalid file offset or size");
     read_chunk(&path(root, &meta.id)?, meta.size, offset, "shared file is missing or damaged")
 }
 

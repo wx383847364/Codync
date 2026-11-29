@@ -337,7 +337,11 @@ def prompt(request):
                         "kind": "execute", "status": "in_progress"})
                 if script.get("activityDelay"):
                     time.sleep(script["activityDelay"])
-                update({"sessionUpdate": "tool_call_update", "toolCallId": "activity-test", "status": "completed"})
+                result = {"sessionUpdate": "tool_call_update", "toolCallId": "activity-test", "status": "completed"}
+                if "activityContent" in script:
+                    # 模拟 DeepSeek 官方 ACP 的文本和结构化工具返回。
+                    result["content"] = script["activityContent"]
+                update(result)
             reply = script["reply"]
             trailing = script.get("trailingPass")
             if trailing in ("toolUpdate", "duplicateToolUpdate", "duringReply", "duringReplyThenPass"):

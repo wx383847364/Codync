@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.codync.android.core.Bot
 import com.codync.android.core.GroupDraft
 import com.codync.android.core.LinkState
+import com.codync.android.core.hasLibrary
 import com.codync.android.design.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
@@ -67,6 +68,8 @@ import kotlinx.serialization.json.jsonPrimitive
     var query by remember { mutableStateOf("") }
     var adding by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var showingLibrary by remember(initial.id) { mutableStateOf(false) }
+    var viewingArtifact by remember(initial.id) { mutableStateOf<OpenArtifact?>(null) }
     val saving = "editor" in state.busy
     val picked = draft.members.mapNotNull { id -> state.bots.firstOrNull { it.id == id } }
     val candidates = roster(state.bots).filter { it.kind != "group" && it.id !in draft.members && it.name.contains(query.trim(), ignoreCase = true) }
@@ -127,6 +130,16 @@ import kotlinx.serialization.json.jsonPrimitive
             if (roomId != null && state.hello?.get("groupResourceUsage")?.jsonPrimitive?.booleanOrNull == true) {
                 GroupResourceUsage(roomId, state, store)
             }
+            val room = state.bots.firstOrNull { it.id == roomId }
+            if (room != null && hasLibrary(state.hello?.text("version"))) {
+                LinkButton("Library") { /* 展开文件时保留群资料草稿。 */ showingLibrary = !showingLibrary }
+                AnimatedVisibility(showingLibrary) {
+                    LibraryView(room, state, store) { artifact ->
+                        // 文件与 Artifact 沿用现有资料库操作。
+                        viewingArtifact = artifact
+                    }
+                }
+            }
             AnimatedVisibility(state.error != null, enter = fadeIn(Motion.fade()), exit = fadeOut(Motion.fade())) {
                 Text(state.error.orEmpty(), style = Type.footnote, color = Palette.danger)
             }
@@ -134,6 +147,10 @@ import kotlinx.serialization.json.jsonPrimitive
         }
     }
     val group = state.bots.firstOrNull { it.id == draft.id }
+    ArtifactLayer(viewingArtifact) { artifact ->
+        // 仅呈现当前群的资料库条目。
+        if (group != null) ArtifactViewer(artifact, group, state, store) { viewingArtifact = null }
+    }
     DeleteBotDialog(group.takeIf { confirmDelete }, state.supportsGroupPurge, { confirmDelete = false }) { target, purge ->
         store.deleteBot(target, purge) { dismiss() }
     }

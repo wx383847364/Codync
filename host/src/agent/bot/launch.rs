@@ -255,6 +255,7 @@ pub(crate) async fn start_agent(
         confirmed_models: HashMap::new(),
         started: Instant::now(),
         opened_sessions: HashMap::new(),
+        group_material: HashMap::new(),
         opening: false,
         fast_options: HashMap::new(),
         modes: HashMap::new(),

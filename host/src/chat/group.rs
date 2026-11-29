@@ -18,7 +18,7 @@ use tokio::sync::{oneshot, watch};
 
 mod context;
 pub(crate) mod history;
-pub use context::delivery_prompt;
+pub(crate) use context::{SentContext, delivery_prompt};
 
 /// 补充背景预算供无正文埋点使用，不包含受保护任务原文。
 pub(crate) fn background_budget() -> usize {

@@ -3,12 +3,16 @@
 
 use super::codex_names::{Renamed, name_of};
 use crate::agent::acp;
-use crate::chat::memory::files;
+use crate::chat::{files as shared, memory::files};
 use crate::store::BotConfig;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-/// Folds ACP tool-call `content` into `{output, diffs}` on an entry's data.
+const TOOL_PREVIEW_BYTES: usize = 6_000;
+// 手机可一次接收最多 500 行聊天历史，按编码大小留出条目和响应开销。
+const DEEPSEEK_INLINE_BYTES: usize = 24 * 1024;
+
+/// 把 ACP 工具文本和补丁映射到现有预览字段。
 pub(super) fn merge_tool_content(data: &mut Value, content: &Value) {
     let Some(items) = content.as_array() else { return };
     let mut out = String::new();
@@ -34,10 +38,84 @@ pub(super) fn merge_tool_content(data: &mut Value, content: &Value) {
         }
     }
     if !out.is_empty() {
-        data["output"] = acp::truncate(&out, 6000).into();
+        data["output"] =
+            if out.len() <= TOOL_PREVIEW_BYTES { out } else { acp::truncate(&out, TOOL_PREVIEW_BYTES) }.into();
     }
     if !diffs.is_empty() {
         data["diffs"] = diffs.into();
+    }
+}
+
+/// `DeepSeek` 单块文本直接完整内联，其他结果用既有的聊天文件保留 ACP 原始内容。
+pub(super) async fn record_tool_content(
+    backend: &str,
+    chat: &str,
+    data: &mut Value,
+    update: &Value,
+) -> Option<shared::Snapshot> {
+    let content = &update["content"];
+    if backend != "dsh" {
+        merge_tool_content(data, content);
+        return None;
+    }
+    let items = content.as_array().map_or(&[][..], Vec::as_slice);
+    let raw = &update["rawOutput"];
+    // 官方 ACP 的普通工具结果只有一个包装后的 text；保留原换行与尾部空格。
+    if let [item] = items
+        && raw.is_null()
+        && item["type"] == "content"
+        && item["content"]["type"] == "text"
+        && let Some(text) = item["content"]["text"].as_str()
+        && text.len() <= DEEPSEEK_INLINE_BYTES
+        && serde_json::to_vec(text).is_ok_and(|encoded| encoded.len() <= DEEPSEEK_INLINE_BYTES)
+    {
+        data["output"] = text.into();
+        return None;
+    }
+    if items.is_empty() && raw.is_null() {
+        return None;
+    }
+    merge_tool_content(data, content);
+    if let Some(text) = data["output"].as_str()
+        && serde_json::to_vec(text).is_ok_and(|encoded| encoded.len() > DEEPSEEK_INLINE_BYTES)
+    {
+        // 控制字符转义最多占 6 字节，原始返回已经进入下方的完整快照。
+        data["output"] = acp::truncate(text, (DEEPSEEK_INLINE_BYTES - 8) / 6).into();
+    }
+    let mut original = json!({"content":content});
+    if !raw.is_null() {
+        original["rawOutput"] = raw.clone();
+    }
+    save_deepseek_output(chat, "DeepSeek tool result.json", original, data).await
+}
+
+/// 原始结构写在现有的分片下载文件中，避免把图片 Base64 放进聊天同步帧。
+pub(super) async fn save_deepseek_output(
+    chat: &str,
+    name: &'static str,
+    original: Value,
+    data: &mut Value,
+) -> Option<shared::Snapshot> {
+    let root = shared::root(chat);
+    // 序列化、写入和校验离开异步执行线程，记录事务成功后才提交快照。
+    let saved =
+        tokio::task::spawn_blocking(move || shared::snapshot_bytes(&root, name, &serde_json::to_vec(&original)?)).await;
+    match saved {
+        Ok(Ok(saved)) => {
+            if !data["files"].is_array() {
+                data["files"] = json!([]);
+            }
+            data["files"].as_array_mut()?.push(json!(saved.meta));
+            Some(saved)
+        }
+        Ok(Err(error)) => {
+            tracing::error!(%error, chat, "couldn't save the original DeepSeek output");
+            None
+        }
+        Err(error) => {
+            tracing::error!(%error, chat, "DeepSeek output save did not complete");
+            None
+        }
     }
 }
 
@@ -63,7 +141,7 @@ fn diff_summary(path: &str, old: &str, new: &str) -> Value {
         "removed": removed.len(),
         "isNew": old.is_empty(),
         "startLine": prefix + 1,
-        "patch": acp::truncate(&unified, 6000),
+        "patch": acp::truncate(&unified, TOOL_PREVIEW_BYTES),
     })
 }
 
@@ -203,6 +281,28 @@ mod tests {
         assert_eq!(d["patch"], "-b\n+B\n+B2\n");
     }
 
+    /// `DeepSeek` 长文本按原值内联，含图片的工具返回能从文件完整读回。
+    #[tokio::test]
+    async fn deepseek_tool_output_preserves_text_and_original_blocks() {
+        let chat = uuid::Uuid::new_v4().to_string();
+        let text = format!("{}\n完整尾部  ", "测试工具日志".repeat(1_200));
+        let update = json!({"content":[{"type":"content","content":{"type":"text","text":text}}]});
+        let mut data = json!({});
+        assert!(record_tool_content("dsh", &chat, &mut data, &update).await.is_none());
+        assert_eq!(data["output"], text);
+
+        let oversized = format!("{}TAIL", "x".repeat(DEEPSEEK_INLINE_BYTES));
+        let mixed = json!({"content":[
+            {"type":"content","content":{"type":"text","text":oversized}},
+            {"type":"content","content":{"type":"image","mimeType":"image/png","data":"aW1hZ2U="}}
+        ]});
+        let saved = record_tool_content("dsh", &chat, &mut data, &mixed).await.unwrap();
+        let original = shared::read(&shared::root(&chat), &saved.meta, 0).unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&original).unwrap(), mixed);
+        assert_eq!(data["files"][0]["sha256"], saved.meta.sha256);
+    }
+
+    /// 普通适配器继续通过现有工具输出和补丁预览展示结果。
     #[test]
     fn tool_content_merges_text_and_diffs() {
         let mut data = json!({"output": "", "diffs": []});

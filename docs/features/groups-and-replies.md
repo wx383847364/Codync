@@ -97,8 +97,11 @@ pending, failed and interrupted work; normal speak passes and superseded failure
 open work. Displaying at most 64 ledger headers is pagination, not a work limit.
 
 Supplemental room progress uses sourced excerpts with a 2,048 estimated-token and 8,192-byte
-budget. This replaces the fixed 24-message window; only actual shown IDs are reaction
-candidates. Protected material is exempt and never shortened to fit. `search_history`
+budget. Only shown IDs are reaction candidates. In the same open session, successfully
+delivered task originals and progress excerpts are referenced by ID when their versions
+match. New and edited material remains inline, and plans and the current assignment
+are still included. A reopen, backend change or detected compaction sends the full
+material again. The saved transcript and the exact originals stay available. `search_history`
 inside a live delivery reads only that source group's visible messages, plans and delivery
 bodies, with bounded discovery and exact Unicode-scalar pages. Each page revalidates the
 execution and membership; continuation requires its content `version`. An updated plan
@@ -122,9 +125,10 @@ reference and resumes the original dispatch. There is no silent session reset.
 
 The member list reads the current execution slot's reported token count on the Host.
 The desktop shows it in the conversation's details sidebar, phones show it in group
-settings, and the terminal shows it in the members panel. A room saves its display
-basis independently of the agent's actual window. At 70% of the selected display basis, or when
-a dispatch has a capacity handoff, the member row and latest message header open the same review. An isolated
+settings, and the terminal shows it in the members panel. Context percentages and bars
+use the agent's actual window. When that window is unavailable, only the reported token
+count is shown. At 70% of the selected new-session recommendation basis, or when a
+dispatch has a capacity handoff, the member row and latest message header open the same review. An isolated
 group can edit and confirm it in the desktop sidebar or the mobile member page.
 A shared session opens its review in the member's private chat.
 Confirmation of a proactive handoff is persisted before the actor returns to its queue.
@@ -133,7 +137,9 @@ next eligible task carries the reviewed summary.
 
 Unknown/stale usage is not zero, and estimates are not provider
 billing: full originals, tools, model output and private/shared session history can still
-consume substantial tokens. A maintenance timeout cancels maintenance only, not work.
+consume substantial tokens. DeepSeek Harness text stays intact, and structured or large
+tool returns are downloadable as original ACP JSON in the chat Library. A maintenance
+timeout cancels maintenance only, not work.
 
 Each user entry starts a batch. Round and chain depth are retained for tracing, without
 fixed round, reply-count or handoff-depth cutoffs. Members continue authorized work and

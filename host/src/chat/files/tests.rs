@@ -99,7 +99,7 @@ fn cancellation_during_copy_stops_before_reading_the_next_chunk() {
     let cancelled = AtomicBool::new(false);
     let mut reader = CancellingReader(&cancelled, 0);
     let mut output = Vec::new();
-    assert!(copy(&mut reader, &mut output, &cancelled).is_err());
+    assert!(copy(&mut reader, &mut output, &cancelled, MAX_FILE).is_err());
     assert_eq!(reader.1, 1);
     assert_eq!(output, [42]);
 }

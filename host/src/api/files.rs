@@ -10,9 +10,10 @@ use std::sync::Arc;
 fn shared(hub: &Hub, body: &Value) -> Result<(std::path::PathBuf, SharedFile)> {
     let entry = hub.store.entry(str_arg(body, "entryId")?).ok_or_else(|| anyhow!("unknown file message"))?;
     ensure!(
-        entry.kind == crate::store::EntryKind::Agent.as_str()
-            && entry.data["final"] == true
-            && entry.data["removed"] != true,
+        entry.data["removed"] != true
+            && (entry.kind == crate::store::EntryKind::Tool.as_str()
+                || (entry.kind == crate::store::EntryKind::Agent.as_str()
+                    && (entry.data["final"] == true || entry.data["deepseekRawReply"] == true))),
         "not a visible file message"
     );
     let author = entry.data["author"].as_str().ok_or_else(|| anyhow!("missing file author"))?;

@@ -142,7 +142,7 @@ impl Hub {
                 choices.push(file.clone());
             }
         }
-        for message in self.store.file_messages(room, 100)? {
+        for message in self.store.stage_file_messages(room, 100)? {
             for file in message.data["files"].as_array().into_iter().flatten() {
                 if let Ok(file) = serde_json::from_value::<files::SharedFile>(file.clone())
                     && ids.insert(file.id.clone())

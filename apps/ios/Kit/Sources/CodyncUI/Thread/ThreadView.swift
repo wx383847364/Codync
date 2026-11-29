@@ -163,9 +163,12 @@ public struct ThreadView: View {
                 RoutineNoticeRow(entry: e) { openRoutine(id) }
             } else {
                 let reading = item.latestAuthor ? groupContexts?.members.first { $0.botId == e.data.author } : nil
-                let label = reading?.used.flatMap { used in groupContextPercent(used, groupContexts?.basis ?? 512_000).map {
-                    "\(groupContextCompact(used)) · \($0)"
-                }}
+                // 窗口未知时仍显示已上报的 token 数。
+                let label = reading?.used.map { used in
+                    let amount = groupContextCompact(used)
+                    if let percent = groupContextPercent(used, reading?.size) { return "\(amount) · \(percent)" }
+                    return amount
+                }
                 let waiting = ["approved", "switched"].contains(reading?.handoff?.phase ?? "")
                 let canReview = !waiting && (reading?.recommended == true || reading?.handoff?.phase == "draft")
                 ChatRow(entry: e, groupStart: groupStart, handoffPending: item.handoffPending, groupContextLabel: label,

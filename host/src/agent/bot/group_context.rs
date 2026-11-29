@@ -1,7 +1,7 @@
 //! 群任务的领取前上下文维护；维护不承载业务结果，也不切换或遗忘共享会话。
 
 use super::{Actor, Cmd, Conn, Done, Instructions, Queued};
-use crate::chat::{context, memory};
+use crate::chat::{context, group::SentContext, memory};
 use crate::hub::BotStatus;
 use crate::store::{
     deliveries::{Delivery, Status},
@@ -70,7 +70,82 @@ fn reported_usage(usage: Option<(u64, u64)>, stale: bool) -> (Option<u64>, Optio
     }
 }
 
+/// 完整包一直可用于回退；增量只对组装时已确认的会话打开身份有效。
+pub(super) struct DeliveryContext {
+    expected_open: Option<String>,
+    delta: Option<String>,
+    sent: SentContext,
+    pub sent_open: Option<String>,
+}
+
+impl DeliveryContext {
+    /// 延迟到 ACP 正常接收并完成时确认打开身份。
+    pub(super) fn new(expected_open: Option<String>, delta: Option<String>, sent: SentContext) -> Self {
+        Self { expected_open, delta, sent, sent_open: None }
+    }
+}
+
 impl Actor {
+    /// 仅在同后端、同一已加载会话中复用该群的已送达材料。
+    pub(super) fn sent_group_material(&self, sid: Option<&str>, room: &str) -> Option<(String, SentContext)> {
+        let sid = sid.filter(|_| self.next_turn_uses_current_backend())?;
+        let conn = self.conn.as_ref()?;
+        let sent = conn.group_material.get(sid)?.get(room)?;
+        Some((conn.opened_sessions.get(sid)?.clone(), sent.clone()))
+    }
+
+    /// 配置或系统提示可能重开会话时，容量按完整包预留。
+    pub(super) fn group_budget_prompt<'a>(
+        &self,
+        d: &Delivery,
+        isolated: bool,
+        full: &'a str,
+        delta: Option<&'a str>,
+    ) -> &'a str {
+        delta
+            .filter(|_| {
+                self.conn.as_ref().is_some_and(|conn| {
+                    conn.instructions() == Instructions::FirstMessage
+                        && !(self.tools_changed && conn.sessions.reopen.is_some())
+                        && (self.cfg.backend != "pi"
+                            || conn.tool_group.as_deref() == isolated.then_some(d.room_id.as_str()))
+                })
+            })
+            .unwrap_or(full)
+    }
+
+    /// 会话选定后再次核对打开身份。重载、压缩和后端回退都可走原完整包。
+    pub(super) fn group_prompt<'a>(&mut self, sid: &str, full: &'a str) -> std::borrow::Cow<'a, str> {
+        let (Some(conn), Some(active)) = (&self.conn, &mut self.active_delivery) else { return full.into() };
+        let Some(packet) = active.prompt_context.as_mut() else { return full.into() };
+        packet.sent_open = conn.opened_sessions.get(sid).cloned();
+        if packet.sent_open.is_some()
+            && packet.sent_open == packet.expected_open
+            && conn.group_material.get(sid).is_some_and(|rooms| rooms.contains_key(&active.delivery.room_id))
+            && let Some(delta) = &packet.delta
+        {
+            return delta.clone().into();
+        }
+        full.into()
+    }
+
+    /// ACP 正常完成且本轮未跨压缩或重开时，才将提示版本用于下一次派工。
+    pub(super) fn confirm_group_material(&mut self) {
+        let (Some(sid), Some(conn), Some(active)) = (&self.turn_session, &mut self.conn, &mut self.active_delivery)
+        else {
+            return;
+        };
+        let Some(packet) = active.prompt_context.take() else { return };
+        if packet.sent_open.as_ref().is_some_and(|opened| conn.opened_sessions.get(sid) == Some(opened)) {
+            conn.group_material
+                .entry(sid.clone())
+                .or_default()
+                .entry(active.delivery.room_id.clone())
+                .or_default()
+                .extend(packet.sent);
+        }
+    }
+
     /// 停止后的 ACP 仍可能退出中；已越过 MCP 桥的迟到命令也不得产生维护副作用。
     pub(super) fn guard_tool_command(&self, cmd: Cmd) -> Option<Cmd> {
         let maintaining = self.group_compaction.is_some();

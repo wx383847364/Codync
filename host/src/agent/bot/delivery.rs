@@ -1,6 +1,6 @@
 //! 投递 turn 的执行和结果保存。房间等待超时不丢弃在途结果。
 
-use super::{Actor, Done, SegKind};
+use super::{Actor, Done, SegKind, group_context::DeliveryContext};
 use crate::store::deliveries::{Delivery, Guidance, Status, handoff::Phase};
 use crate::store::{Lane, group_session_slot};
 use anyhow::{Result, ensure};
@@ -24,6 +24,7 @@ pub(super) struct ActiveDelivery {
     pending_tools: HashMap<String, String>,
     /// 当前 prompt 确实展示的消息 ID；序号上界不能代表全部历史已读。
     pub shown_entries: Vec<String>,
+    pub prompt_context: Option<DeliveryContext>,
     /// 引导来源的独立终态和原投递在同一事务提交。
     pub guidance: Vec<(String, Guidance)>,
     pub reply: oneshot::Sender<bool>,
@@ -205,8 +206,12 @@ impl Actor {
         }
         // 文件证据可能需要分片校验，构建提示包不阻塞 Tokio 执行线程。
         let (hub, config, work) = (self.hub.clone(), self.cfg.clone(), queued.clone());
+        let (opened, previous) = self.sent_group_material(session.as_deref(), &queued.room_id).unzip();
         let mut prepared =
-            tokio::task::spawn_blocking(move || crate::chat::group::delivery_prompt(&hub, &work, &config))
+            // 使用同一份群快照生成完整包和增量包，执行器回退时拿到完整包。
+            tokio::task::spawn_blocking(move || {
+                crate::chat::group::delivery_prompt(&hub, &work, &config, previous.as_ref())
+            })
                 .await
                 .map_err(anyhow::Error::from)
                 .and_then(std::convert::identity);
@@ -216,7 +221,12 @@ impl Actor {
             && handoff.is_none()
         {
             match self.add_member_summary(&queued, &mut packet.prompt).await {
-                Ok((true, revision)) => member_summary_revision = revision,
+                Ok((true, revision)) => {
+                    if revision.is_some() {
+                        packet.delta = None;
+                    }
+                    member_summary_revision = revision;
+                }
                 Ok((false, _)) => {
                     let _ = reply.send(false);
                     return;
@@ -258,7 +268,8 @@ impl Actor {
                     }
                 }
             } else {
-                let estimated = self.prompt_estimate(&packet.prompt, session.as_deref(), slot.is_none()).await;
+                let incoming = self.group_budget_prompt(&queued, isolated, &packet.prompt, packet.delta.as_deref());
+                let estimated = self.prompt_estimate(incoming, session.as_deref(), slot.is_none()).await;
                 let fresh = match &estimated {
                     Ok(estimate) if self.group_needs_fresh_estimate(session.as_deref(), *estimate) => {
                         match self.fresh_group_estimate(&packet.prompt).await {
@@ -303,6 +314,7 @@ impl Actor {
                     output_crossed_work: false,
                     pending_tools: HashMap::new(),
                     shown_entries: Vec::new(),
+                    prompt_context: None,
                     guidance: Vec::new(),
                 });
                 match prepared {
@@ -320,6 +332,11 @@ impl Actor {
                         );
                         if let Some(active) = self.active_delivery.as_mut() {
                             active.shown_entries = prepared.shown;
+                            active.prompt_context = Some(DeliveryContext::new(
+                                opened,
+                                prepared.delta.filter(|_| handoff.is_none()),
+                                prepared.sent,
+                            ));
                         }
                         let prompt = if let Some(handoff) = &handoff.filter(|h| h.slot.is_some()) {
                             format!(

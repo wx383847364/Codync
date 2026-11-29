@@ -284,7 +284,11 @@ async fn pending_handoff_keeps_the_header_action_without_usage() {
             .iter()
             .any(|(_, _, _, click)| matches!(click, Click::MemberSession(room,bot) if room=="g" && bot=="a"))
     );
-    app.group_contexts.as_mut().unwrap().1["members"][0]["used"] = json!(333_800);
+    let reading = &mut app.group_contexts.as_mut().unwrap().1["members"][0];
+    reading["used"] = json!(556_577);
+    assert_eq!(crate::tui::manage::context_reading(reading), "556.6K");
+    reading["size"] = json!(1_048_576);
+    assert_eq!(crate::tui::manage::context_reading(reading), "556.6K · 53.1%");
     app.group_contexts.as_mut().unwrap().1["members"][0]["actualModelName"] =
         json!("A very long model display name for the narrow terminal");
     let rendered = build_chat(&app, &app.bots["g"], 80);

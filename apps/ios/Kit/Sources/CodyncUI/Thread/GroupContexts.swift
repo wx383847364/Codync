@@ -43,7 +43,7 @@ struct GroupContexts: View {
 
     private var basis: Int { snapshot?.basis ?? 512_000 }
 
-    /// 在成员名单顶端设置全群显示档位。
+    /// 在成员名单顶端设置新开会话的推荐档位。
     var body: some View {
         Group {
             if reviewBotId != nil {
@@ -79,7 +79,7 @@ struct GroupContexts: View {
                     }
                 }
                 Spacer()
-                Text(L10n.tr("Display basis")).font(.caption).foregroundStyle(Palette.secondary)
+                Text(L10n.tr("Open new session")).font(.caption).foregroundStyle(Palette.secondary)
                 ForEach([256_000, 512_000, 1_000_000], id: \.self) { value in
                     Button(groupContextCompact(value)) { Task { await setBasis(value) } }
                         .font(.caption.weight(basis == value ? .semibold : .regular))
@@ -164,14 +164,15 @@ struct GroupContexts: View {
                         HStack {
                             Text(member?.used.map(groupContextCompact) ?? "—").font(.caption.weight(.semibold))
                             Spacer()
-                            Text(groupContextPercent(member?.used, basis) ?? L10n.tr(member?.hasSession == false ? "No session yet" : member == nil ? "Unavailable" : "Usage not reported"))
+                            Text(groupContextPercent(member?.used, member?.size) ?? L10n.tr(member?.hasSession == false ? "No session yet" : member == nil ? "Unavailable" : member?.used == nil ? "Usage not reported" : "—"))
                                 .font(.caption2).foregroundStyle(Palette.secondary)
                         }
-                        if let used = member?.used {
+                        if let used = member?.used, let size = member?.size, size > 0 {
+                            // 有真实窗口才绘制进度，条宽封顶但文本继续显示准确占比。
                             GeometryReader { geometry in
                                 Capsule().fill(Palette.secondary.opacity(0.16)).overlay(alignment: .leading) {
                                     Capsule().fill(member?.recommended == true ? Palette.warning : AvatarPalette.color(bot.avatarColor))
-                                        .frame(width: geometry.size.width * CGFloat(min(1, Double(used) / Double(basis))))
+                                        .frame(width: geometry.size.width * CGFloat(min(1, Double(used) / Double(size))))
                                 }
                             }.frame(height: 3)
                         }
@@ -277,7 +278,6 @@ extension View {
         })
         return codyncSheet(isPresented: presentation) {
             if let botId = inspecting.wrappedValue, let member = snapshot?.members.first(where: { $0.botId == botId }) {
-                let basis = snapshot?.basis ?? 512_000
                 VStack(spacing: 0) {
                     ModalHeader(model.bots[botId]?.name ?? "Member context")
                     CardForm {
@@ -289,8 +289,7 @@ extension View {
                         }
                         CardSection("Current context") {
                             Text(member.used.map { "\($0.formatted()) token" } ?? L10n.tr(member.hasSession ? "Usage not reported" : "No session yet"))
-                            Text("\(L10n.tr("Display basis")) · \(groupContextCompact(basis)) · \(groupContextPercent(member.used, basis) ?? "—")")
-                            Text("\(L10n.tr("Actual model window")) · \(member.size.map(groupContextCompact) ?? "—") · \(member.size.flatMap { groupContextPercent(member.used, $0) } ?? "—")")
+                            Text("\(L10n.tr("Actual model window")) · \(member.size.map(groupContextCompact) ?? "—") · \(groupContextPercent(member.used, member.size) ?? "—")")
                             if member.shared { Text(L10n.tr("This also starts a new private session")) }
                         }
                     }
@@ -348,9 +347,9 @@ func groupContextCompact(_ amount: Int) -> String {
     return (Double(amount) / 1000).formatted(.number.precision(.fractionLength(0...1))) + "K"
 }
 
-/// 百分比跟随选中档位，实际窗口未知时不除零。
-func groupContextPercent(_ used: Int?, _ size: Int) -> String? {
-    guard let used, size > 0 else { return nil }
+/// 百分比按实际窗口计算，任一读数未知则省略比例。
+func groupContextPercent(_ used: Int?, _ size: Int?) -> String? {
+    guard let used, let size, size > 0 else { return nil }
     return (Double(used) / Double(size)).formatted(.percent.precision(.fractionLength(1)))
 }
 

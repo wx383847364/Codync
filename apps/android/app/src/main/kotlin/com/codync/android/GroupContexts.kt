@@ -39,9 +39,10 @@ private data class GroupReview(val botId: String, val deliveryId: String?, val r
 internal fun groupContextCompact(value: Long): String = if (value == 1_000_000L) "1M" else
     NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1; isGroupingUsed = false }.format(value / 1000.0) + "K"
 
-/** 进度文本不截断超过 100% 的真实占比。 */
-internal fun groupContextPercent(used: Long?, size: Long): String? = used?.takeIf { size > 0 }?.let {
-    NumberFormat.getPercentInstance().apply { minimumFractionDigits = 1; maximumFractionDigits = 1 }.format(it.toDouble() / size)
+/** 百分比按真实窗口计算，任一读数缺失则省略比例。 */
+internal fun groupContextPercent(used: Long?, size: Long?): String? {
+    if (used == null || size == null || size <= 0) return null
+    return NumberFormat.getPercentInstance().apply { minimumFractionDigits = 1; maximumFractionDigits = 1 }.format(used.toDouble() / size)
 }
 
 /** 监听群与成员修订，聊天和成员编辑页各自在可见期间刷新。 */
@@ -113,7 +114,7 @@ internal fun groupContextPercent(used: Long?, size: Long): String? = used?.takeI
                     Text(tr("Shares private sessions"), style = Type.caption, color = Palette.secondary)
                 }
             }
-            Text(tr("Display basis"), style = Type.caption, color = Palette.secondary)
+            Text(tr("Open new session"), style = Type.caption, color = Palette.secondary)
             for (value in listOf(256_000L, 512_000L, 1_000_000L)) {
                 Text(groupContextCompact(value), Modifier.clip(RoundedCornerShape(6.dp))
                     .background(if (value == basis) Palette.bubbleAgent else Palette.background)
@@ -136,7 +137,7 @@ internal fun groupContextPercent(used: Long?, size: Long): String? = used?.takeI
             for (bot in members) {
                 val member = snapshot?.members?.firstOrNull { it.botId == bot.id }
                 // 行内读数查看精确值，移除仍改动尚未保存的成员名单。
-                GroupContextRow(bot, state.bots, member, basis, busy || !online || (member?.shared == true && !canLeaveEditor()),
+                GroupContextRow(bot, state.bots, member, busy || !online || (member?.shared == true && !canLeaveEditor()),
                     { inspecting = bot.id }, { remove(bot.id) }) {
                     // 阻塞派工保留原身份，共享摘要在对应的私聊展示。
                     scope.launch { prepare(bot.id) }
@@ -204,7 +205,6 @@ internal fun groupContextPercent(used: Long?, size: Long): String? = used?.takeI
     val openEntry = LocalChatEntryJump.current.takeIf { allowJump }
     CodyncSheet(inspecting != null, { inspect(null) }) {
         val member = snapshot?.members?.firstOrNull { it.botId == inspecting }
-        val basis = snapshot?.basis ?: 512_000L
         if (member != null) Column {
             ModalHeader(members.firstOrNull { it.id == inspecting }?.name ?: "Member context")
             CardForm {
@@ -225,8 +225,7 @@ internal fun groupContextPercent(used: Long?, size: Long): String? = used?.takeI
                 CardSection("Current context") {
                     row { Text(member.used?.let { "${NumberFormat.getIntegerInstance().format(it)} token" }
                         ?: tr(if (member.hasSession) "Usage not reported" else "No session yet")) }
-                    row { Text("${tr("Display basis")} · ${groupContextCompact(basis)} · ${groupContextPercent(member.used, basis) ?: "—"}") }
-                    row { Text("${tr("Actual model window")} · ${member.size?.let(::groupContextCompact) ?: "—"} · ${member.size?.let { groupContextPercent(member.used, it) } ?: "—"}") }
+                    row { Text("${tr("Actual model window")} · ${member.size?.let(::groupContextCompact) ?: "—"} · ${groupContextPercent(member.used, member.size) ?: "—"}") }
                     if (member.shared) row { Text(tr("This also starts a new private session")) }
                 }
             }
@@ -277,8 +276,9 @@ internal fun groupContextPercent(used: Long?, size: Long): String? = used?.takeI
 }
 
 /** 右侧是会话操作和原有移除按钮，名字下方显示用量。 */
-@Composable private fun GroupContextRow(bot: Bot, bots: List<Bot>, member: GroupSessionContexts.Member?, basis: Long,
+@Composable private fun GroupContextRow(bot: Bot, bots: List<Bot>, member: GroupSessionContexts.Member?,
     disabled: Boolean, inspect: () -> Unit, remove: () -> Unit, open: () -> Unit) {
+    val size = member?.size?.takeIf { it > 0 }
     val waiting = member?.handoff?.phase in listOf("approved", "switched")
     val canReview = !waiting && (member?.recommended == true || member?.handoff?.phase == "draft")
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
@@ -299,16 +299,18 @@ internal fun groupContextPercent(used: Long?, size: Long): String? = used?.takeI
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(member?.used?.let(::groupContextCompact) ?: "—", Modifier.weight(1f), style = Type.body.medium)
-                    Text(groupContextPercent(member?.used, basis) ?: tr(when {
+                    Text(groupContextPercent(member?.used, size) ?: tr(when {
                         member == null -> "Unavailable"
                         !member.hasSession -> "No session yet"
-                        else -> "Usage not reported"
+                        member.used == null -> "Usage not reported"
+                        else -> "—"
                     }), style = Type.caption, color = Palette.secondary)
                 }
-                member?.used?.let { used ->
-                    // 进度条封顶，文本仍显示真实的显示基准占比。
+                val used = member?.used
+                if (used != null && size != null) {
+                    // 有真实窗口才绘制进度，条宽封顶但文本继续显示准确占比。
                     Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(4.dp)).background(Palette.secondary.copy(alpha = 0.18f))) {
-                        Box(Modifier.fillMaxWidth((used.toFloat() / basis).coerceIn(0f, 1f)).height(3.dp)
+                        Box(Modifier.fillMaxWidth((used.toFloat() / size).coerceIn(0f, 1f)).height(3.dp)
                             .background(if (member.recommended) Palette.warning else AvatarPalette.tint(bot.avatarColor)))
                     }
                 }
