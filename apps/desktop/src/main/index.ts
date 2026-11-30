@@ -14,6 +14,7 @@ import { readClipboardFiles, readFiles } from './files'
 import { Tray } from './tray'
 import { applyDockVisibility, setShowInDock, showInDock } from './dock'
 import { AccountService } from './account'
+import { chatWindowPosition } from './chat-window-drag'
 import { Updates, yieldsToInstall } from './updates'
 import { handleURL, registerAuthIPC, registerSchemes, urlFromArgv } from './auth'
 import { registerSpeech } from './speech'
@@ -173,8 +174,8 @@ function registerIPC(tray: Tray) {
     if (typeof offsetX !== 'number' || typeof offsetY !== 'number' ||
       !Number.isFinite(offsetX) || !Number.isFinite(offsetY) ||
       offsetX < 0 || offsetX > chat.getBounds().width || offsetY < 0 || offsetY > 64) return
-    const { x, y } = screen.getCursorScreenPoint()
-    chat.setPosition(Math.round(x - offsetX), Math.round(y - offsetY))
+    const { x, y } = chatWindowPosition(screen.getCursorScreenPoint(), offsetX, offsetY)
+    chat.setPosition(x, y)
   })
   ipcMain.on('app:hostPort', (e) => (e.returnValue = identity.port))
   ipcMain.on('app:name', (e) => (e.returnValue = app.getName()))
