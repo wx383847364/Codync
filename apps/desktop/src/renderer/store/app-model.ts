@@ -334,9 +334,9 @@ export class AppModel extends Observable {
     })
   }
 
-  /** Sign-in and sign-out, not the state restored at launch. */
+  /** 会话恢复完成后建立账号状态基线，后续变化才记录为登录或退出。 */
   private noteAccount() {
-    if (!account.isReady) return
+    if (!account.isReady || account.isRecovering) return
     const now = account.isSignedIn
     if (this.signedIn !== null && now !== this.signedIn) analytics.track(now ? { event: 'signed_in', provider: account.provider ?? undefined } : { event: 'signed_out' })
     this.signedIn = now

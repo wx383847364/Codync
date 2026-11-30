@@ -16,11 +16,11 @@ import './account-welcome.css'
 
 const deviceName = window.codync.platform === 'darwin' ? 'Mac' : 'computer'
 
-/** Whether the welcome covers the window (`showsWelcome`). `finish`: the first run's choice was made. `back`: make it again, while signed out. */
+/** 决定是否显示欢迎页，提供完成首次引导和返回账号选择的操作。 */
 export function useWelcomeGate() {
   const [onboarded, setOnboarded] = usePref(prefs.onboardingDone)
   const [withoutAccount, setWithoutAccount] = usePref(prefs.withoutAccount)
-  const { isConfigured, isReady, isSignedIn } = useAccount()
+  const { isConfigured, isReady, isRecovering, isSignedIn } = useAccount()
   const finish = useCallback(() => {
     if (!account.isSignedIn && account.isConfigured) {
       setWithoutAccount(true)
@@ -35,7 +35,7 @@ export function useWelcomeGate() {
     if (isSignedIn && withoutAccount) setWithoutAccount(false)
   }, [isSignedIn, withoutAccount, setWithoutAccount])
   const back = isConfigured && !isSignedIn ? () => setWithoutAccount(false) : undefined
-  return { shown: showsWelcome({ onboarded, configured: isConfigured, ready: isReady, signedIn: isSignedIn, withoutAccount }), finish, back }
+  return { shown: showsWelcome({ onboarded, configured: isConfigured, ready: isReady, recovering: isRecovering, signedIn: isSignedIn, withoutAccount }), finish, back }
 }
 
 /** The welcome: signing in, or going on without an account. A restored session skips it as soon as it is back. */

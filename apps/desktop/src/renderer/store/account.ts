@@ -15,6 +15,7 @@ export interface AccountInfo {
 export class AccountSession extends Observable {
   isBusy = false
   isReady = true
+  isRecovering = false
   isConfigured = false
   errorMessage: string | null = null
   user: AccountInfo | null = null
@@ -32,8 +33,10 @@ export class AccountSession extends Observable {
     window.codync.account.onChange((s) => this.apply(s))
   }
 
+  /** 将桌面主进程发布的登录和会话恢复状态同步给界面。 */
   private apply(s: Awaited<ReturnType<typeof window.codync.account.state>>) {
     this.isReady = s.ready
+    this.isRecovering = s.recovering
     this.isConfigured = s.configured
     this.isBusy = s.busy
     this.errorMessage = s.error

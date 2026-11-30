@@ -127,8 +127,10 @@ export interface UpdateState {
 }
 
 export interface AccountState {
-  /** The persisted session has been restored (or there was none). */
+  /** 首次会话检查已结束，或者用户已经主动开始登录。 */
   ready: boolean
+  /** 旧会话仍待确认，暂时保持原先的本地使用状态。 */
+  recovering: boolean
   /** This build has a Clerk key and a cloud. */
   configured: boolean
   busy: boolean
