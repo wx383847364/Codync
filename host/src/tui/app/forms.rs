@@ -74,6 +74,33 @@ impl App {
         self.call("skills", json!({}), After::Skills);
     }
 
+    /// 根据当前模型隐藏不适用的 `CodeBuddy` 快速模式行，渲染和键盘导航使用同一判断。
+    pub(in crate::tui) fn form_field_shown(&self, f: &Form, field: Field) -> bool {
+        if field != Field::Fast || f.backend != "codebuddy" {
+            return true;
+        }
+        let model = f.model.text.trim();
+        if let Some(available) = self
+            .bots
+            .get(&f.bot_id)
+            .filter(|bot| {
+                bot.backend == f.backend
+                    && bot.agent_step.is_none()
+                    && bot.model.as_deref().unwrap_or_default() == model
+                    && (if bot.managed_workspace { "" } else { &bot.cwd }) == f.cwd
+            })
+            .and_then(|bot| bot.fast_mode_available)
+        {
+            return available;
+        }
+        // 空模型 ID 对应目录中的默认模型条目。
+        self.models
+            .get(&f.backend)
+            .and_then(Option::as_ref)
+            .is_some_and(|models| models.iter().any(|entry| entry.id == model && entry.fast_mode))
+    }
+
+    /// 处理设置表单的输入，键盘焦点只经过当前可见的设置。
     pub(super) fn form_key(&mut self, mut f: Box<Form>, k: KeyEvent) -> Option<Overlay> {
         if let Some(page) = Page::Settings.step(k) {
             if f.dirty() {
@@ -99,12 +126,14 @@ impl App {
             KeyCode::Char('s') if ctrl => {
                 self.save_form(&mut f);
             }
-            KeyCode::Tab | KeyCode::Down => {
-                f.field = (f.field + 1) % FIELDS.len();
-                f.sub = 0;
-            }
-            KeyCode::BackTab | KeyCode::Up => {
-                f.field = (f.field + FIELDS.len() - 1) % FIELDS.len();
+            KeyCode::Tab | KeyCode::Down | KeyCode::BackTab | KeyCode::Up => {
+                let direction = if matches!(k.code, KeyCode::Tab | KeyCode::Down) { 1 } else { -1 };
+                loop {
+                    f.field = cycle(f.field, direction, FIELDS.len());
+                    if self.form_field_shown(&f, f.current()) {
+                        break;
+                    }
+                }
                 f.sub = 0;
             }
             KeyCode::Enter
@@ -180,7 +209,7 @@ impl App {
                             self.want_models(&f.backend);
                         }
                     }
-                    Field::Fast => f.fast = !f.fast,
+                    Field::Fast if self.form_field_shown(&f, field) => f.fast = !f.fast,
                     Field::SelfFallbacks => f.self_fallbacks = !f.self_fallbacks,
                     Field::Approvals => self.cycle_approval(&mut f, d),
                     Field::Notify => f.notify = !f.notify,

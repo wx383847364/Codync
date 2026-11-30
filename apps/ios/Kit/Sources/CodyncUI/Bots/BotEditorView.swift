@@ -124,11 +124,20 @@ struct BotSettingsForm: View {
         }
     }
 
+    /// 将与表单配置匹配的 CodeBuddy 会话能力传给模型选择器。
     private var modelPicker: some View {
-        AgentModelPicker(backend: draft.backend, selection: $draft.model, options: $draft.modelOptions,
+        // 编辑模型、工作区或启动命令后，旧会话能力不能覆盖新配置的探测结果。
+        let sessionBot: Bot? = bot.flatMap { saved in
+            guard draft.backend == "codebuddy" else { return saved }
+            return saved.backend == draft.backend && saved.agentStep == nil
+                && (saved.model ?? "") == (draft.model ?? "")
+                && (saved.command ?? "") == (draft.command ?? "")
+                && (saved.managedWorkspace ? "" : saved.cwd) == draft.cwd ? saved : nil
+        }
+        return AgentModelPicker(backend: draft.backend, selection: $draft.model, options: $draft.modelOptions,
                          fastMode: Binding(get: { draft.fastMode ?? false }, set: { on in
                              withAnimation(Motion.reduced(Motion.fade, reduceMotion)) { draft.fastMode = on }
-                         }), bot: bot,
+                         }), bot: sessionBot,
                          agents: (model.hello?.backends ?? []).map { ($0.id, model.agentLabel($0)) } + [("custom", "Custom command")],
                          onAgentChange: { draft.setAgent($0) }, command: $draft.command,
                          installHint: model.hello?.backends.first { $0.id == draft.backend && !$0.available }?.installHint,

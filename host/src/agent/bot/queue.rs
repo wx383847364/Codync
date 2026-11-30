@@ -170,6 +170,10 @@ impl Actor {
                 let mode_changed = cfg.mode != self.cfg.mode;
                 // Name, description and skill changes reach the agent as a profile update
                 // on the next message (see `context`).
+                // 旧 CodeBuddy 会话的能力随会话配置一起失效。
+                if restart {
+                    self.reset_codebuddy_fast_support(&cfg.backend);
+                }
                 self.cfg = cfg;
                 if fast_changed {
                     self.fast_mode_changed();

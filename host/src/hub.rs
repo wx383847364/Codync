@@ -64,6 +64,8 @@ pub struct Runtime {
     pub main_session_revision: u64,
     pub storage_error: Option<String>,
     pub fast_mode: crate::agent::config::FastModeSupport,
+    /// `CodeBuddy` 会话确认快速模式时的工作区、模型及启动命令。
+    pub codebuddy_fast_scope: Option<(String, Option<String>, Option<String>)>,
     /// The fallback the bot is on; `None` on its own agent (see `agent::fallback`).
     pub agent_step: Option<AgentStep>,
 }
@@ -311,6 +313,7 @@ impl Hub {
             || before.activity != after.activity
             || before.lane != after.lane
             || before.fast_mode != after.fast_mode
+            || before.codebuddy_fast_scope != after.codebuddy_fast_scope
             || before.guiding_delivery_id != after.guiding_delivery_id
             || before.pending_new_session != after.pending_new_session
             || before.main_session_revision != after.main_session_revision

@@ -21,16 +21,43 @@ impl Actor {
     pub(super) fn note_options(&mut self, sid: &str, options: &Value, listing: Listing) {
         self.note_modes(sid, options);
         self.note_usage_model(sid, options, listing == Listing::Session);
+        // 当前轮尚在旧进程中结束时，回来的选项仍属于改动前的配置。
+        let codebuddy = self.cfg.backend == "codebuddy";
+        if codebuddy && self.restart_after_turn {
+            return;
+        }
+        // 已切换模型后，忽略队列中明确属于另一模型的旧能力通知。
+        if codebuddy
+            && listing == Listing::Update
+            && self
+                .cfg
+                .model
+                .as_deref()
+                .filter(|model| !model.is_empty())
+                .zip(super::launch::reported_model(options))
+                .is_some_and(|(selected, listed)| selected != listed)
+        {
+            return;
+        }
         if !options["configOptions"].is_array() {
-            // A session without config options has no Fast mode to offer; other answers that
-            // leave them out say nothing, and neither overrides what the agent listed before.
-            if listing == Listing::Session && self.fast_support == FastModeSupport::Unknown {
+            // CodeBuddy 重新打开的会话必须主动提供选项，缺失的普通更新仍不改变能力。
+            if listing == Listing::Session && (codebuddy || self.fast_support == FastModeSupport::Unknown) {
+                if codebuddy && let Some(conn) = self.conn.as_mut() {
+                    conn.fast_options.remove(sid);
+                }
                 self.publish_fast_support(FastModeSupport::Unsupported);
             }
             return;
         }
         let Some(conn) = self.conn.as_mut() else { return };
-        let option = fast_mode_config(options).cloned();
+        // 某些切换只确认模型 ID，选项仍来自切换前的会话，此时不能继承快速模式。
+        let previous_model = codebuddy
+            && listing == Listing::Session
+            && options["_codyncSelectedModel"]
+                .as_str()
+                .zip(super::launch::reported_model(options))
+                .is_some_and(|(selected, listed)| selected != listed);
+        let option = if previous_model { None } else { fast_mode_config(options).cloned() };
         let was_on = conn.fast_options.get(sid).is_some_and(fast_mode_on);
         let support = match &option {
             None => FastModeSupport::Unsupported,
@@ -82,6 +109,14 @@ impl Actor {
         self.publish_fast_support(support);
     }
 
+    /// 当切换配置涉及 `CodeBuddy` 时，在新会话报告能力前撤销旧会话的确认。
+    pub(super) fn reset_codebuddy_fast_support(&mut self, next: &str) {
+        if self.cfg.backend == "codebuddy" || next == "codebuddy" {
+            self.publish_fast_support(FastModeSupport::Unknown);
+        }
+    }
+
+    /// 同步快速模式能力，`CodeBuddy` 的会话结果仅用于当前工作区和模型。
     fn publish_fast_support(&mut self, support: FastModeSupport) {
         if support == self.fast_support {
             return;
@@ -89,14 +124,22 @@ impl Actor {
         if self.cfg.fast_mode && support == FastModeSupport::Unsupported {
             self.notice("Fast mode isn't available for this agent or model.", NoticeStyle::Info);
         }
-        if support.stored() != self.fast_support.stored()
+        // CodeBuddy 会话能力不能凭旧的机器人缓存恢复。
+        if self.cfg.backend != "codebuddy"
+            && support.stored() != self.fast_support.stored()
             && let Some(stored) = support.stored()
             && let Err(error) = self.hub.store.kv_set(&stored_key(&self.cfg.id), stored)
         {
             tracing::warn!(bot = %self.cfg.id, error = format!("{error:#}"), "couldn't store Fast mode support");
         }
         self.fast_support = support.clone();
-        self.hub.set_runtime(&self.cfg.id, |r| r.fast_mode = support);
+        let scope = (self.cfg.backend == "codebuddy" && support != FastModeSupport::Unknown)
+            .then(|| (self.cfg.cwd.clone(), self.cfg.model.clone(), self.cfg.command.clone()));
+        // 同一条同步事件中发布会话能力和它对应的配置。
+        self.hub.set_runtime(&self.cfg.id, |r| {
+            r.fast_mode = support;
+            r.codebuddy_fast_scope = scope;
+        });
     }
 }
 

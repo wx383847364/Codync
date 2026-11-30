@@ -31,6 +31,21 @@ test('the composer offers Fast mode until the agent says it has none, and while 
 })
 
 
+/** 跟随实际运行的 Agent，旧 Host 的 CodeBuddy 缓存也不能提供快速模式。 */
+test('CodeBuddy Fast mode requires live support on the current agent', async () => {
+  const { fastModeShown } = await import('./fast-mode.ts')
+  const codebuddy = normalizeBot({ id: 'b', backend: 'codebuddy', fastMode: true, fastModeSupport: 'offered' })
+  assert.equal(fastModeShown(codebuddy), false)
+  assert.equal(fastModeShown({ ...codebuddy, fastModeAvailable: true }), true)
+
+  const fallback = { step: 1, model: null, since: 0, reason: null }
+  assert.equal(fastModeShown({ ...codebuddy, agentStep: { ...fallback, agent: 'codex' } }), true)
+  assert.equal(fastModeShown({
+    ...codebuddy, backend: 'codex', fastModeAvailable: false, agentStep: { ...fallback, agent: 'codebuddy' },
+  }), false)
+})
+
+
 test('memory lines and summaries stay out of the chat', () => {
   const notice = (data: Entry['data']) => ({ id: 'n', botId: 'b', kind: 'notice', rev: 1, turn: 1, createdAt: 0, data }) as Entry
   assert.equal(isChat(notice({ text: 'Remembered: likes tea', memory: { status: 'done' } })), false)

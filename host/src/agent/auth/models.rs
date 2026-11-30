@@ -80,7 +80,7 @@ pub async fn models(store: &Store, backend: &str) -> Result<Value> {
     result.context("the agent's model list timed out")?
 }
 
-/// Probe model-dependent settings in the disposable discovery session, never in a bot's session.
+/// 在隔离会话中切换模型，读取该模型的推理档位和快速模式能力。
 async fn discover_options(acp: &crate::agent::acp::Acp, session: &Value, catalog: &mut Value) -> Result<()> {
     let Some(sid) = session["sessionId"].as_str() else { return Ok(()) };
     let Some(config) = model_config(session).and_then(|c| c["id"].as_str()) else { return Ok(()) };
@@ -107,6 +107,7 @@ async fn discover_options(acp: &crate::agent::acp::Acp, session: &Value, catalog
             }
         };
         model["options"] = json!(reasoning_options(&response));
+        model["fastMode"] = crate::agent::config::fast_mode_config(&response).is_some().into();
     }
     Ok(())
 }
@@ -172,8 +173,7 @@ pub(crate) fn model_ids(session: &Value) -> Vec<String> {
     catalog["models"].as_array().into_iter().flatten().filter_map(|m| text(&m["id"])).collect()
 }
 
-/// `{models: [{id, name, description, options}], currentModelId, fastMode}`; `options` is
-/// Cursor's `cursor/list_available_models` answer (`Null` for other agents).
+/// 生成模型目录，顶层快速模式能力来自默认会话；Cursor 的选项来自专用查询。
 fn model_catalog(session: &Value, options: &Value) -> Value {
     fn collect(options: &Value, out: &mut Vec<Value>) {
         for option in options.as_array().into_iter().flatten() {
@@ -203,13 +203,17 @@ fn model_catalog(session: &Value, options: &Value) -> Value {
         text(&session["models"]["currentModelId"])
     };
     let initial_options = reasoning_options(session);
+    let fast = crate::agent::config::fast_mode_config(session).is_some();
     for model in &mut models {
+        if model["id"].as_str() == current.as_deref() {
+            model["fastMode"] = fast.into();
+        }
         let own = model_options(options, model["id"].as_str().unwrap_or_default());
         model["options"] = json!(if options.is_null() { initial_options.clone() } else { own });
     }
     json!({"models": models, "currentModelId": current,
         "defaultModelOptions": true,
-        "fastMode": crate::agent::config::fast_mode_config(session).is_some()})
+        "fastMode": fast})
 }
 
 /// One model's options as `[{id, name, values: [{id, name}], default}]`, from Cursor's
@@ -269,8 +273,9 @@ mod tests {
         assert_eq!(started.load(std::sync::atomic::Ordering::SeqCst), 3);
     }
 
+    /// 模型切换后的快速模式能力独立于默认模型，探测失败不会沿用上一模型的结果。
     #[tokio::test]
-    async fn an_unavailable_model_keeps_other_models_and_their_options() {
+    async fn discovery_reports_each_models_fast_mode_alongside_unavailable_models() {
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/model_options_agent.py");
         let command = crate::shell::python(&fixture);
         let (acp, _inbox) = crate::agent::acp::Acp::spawn(&command, env!("CARGO_MANIFEST_DIR"), &[]).unwrap();
@@ -285,6 +290,10 @@ mod tests {
         assert_eq!(catalog["models"][1]["options"], json!([]));
         assert_eq!(catalog["models"][2]["options"][0]["default"], "high");
         assert_eq!(catalog["defaultModelOptions"], true);
+        assert_eq!(catalog["fastMode"], false);
+        assert_eq!(catalog["models"][0]["fastMode"], false);
+        assert!(catalog["models"][1].get("fastMode").is_none());
+        assert_eq!(catalog["models"][2]["fastMode"], true);
     }
 
     #[test]

@@ -34,6 +34,8 @@ data class Bot(
     /** `unknown` (no session yet), `offered`, `unsupported` or `refused` (`fastModeIssue` says why). */
     val fastModeSupport: String = "unknown",
     val fastModeIssue: String? = null,
+    /** 当前 CodeBuddy 会话确认的能力，缺失表示待确认。 */
+    val fastModeAvailable: Boolean? = null,
     val notify: Boolean? = null,
     val connectors: List<String> = emptyList(),
     val skills: List<String> = emptyList(),
@@ -99,8 +101,12 @@ data class Bot(
     /** [agent]'s rest, unless it's over. */
     fun restOf(agent: String, now: Long = System.currentTimeMillis()): Resting? = resting.firstOrNull { it.agent == agent && it.until > now }
 
-    /** An agent bot unless its agent said it has no Fast mode, or one that has it on (so it can be turned off). */
-    val fastModeShown: Boolean get() = kind != "group" && (fastMode || fastModeSupport != "unsupported")
+    /** 判断聊天是否提供快速模式。CodeBuddy 需要当前会话的能力确认，旧开关偏好不能作为依据。 */
+    val fastModeShown: Boolean get() = when {
+        kind == "group" -> false
+        runningAgent == "codebuddy" -> fastModeAvailable == true
+        else -> fastMode || fastModeSupport != "unsupported"
+    }
 
     /** Why Fast mode isn't in effect, when the agent turned it off itself. */
     val fastModeRefusal: String? get() = if (fastMode && fastModeSupport == "refused")

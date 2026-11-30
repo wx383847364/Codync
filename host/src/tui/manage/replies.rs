@@ -342,6 +342,7 @@ impl App {
                             name: "Default".into(),
                             options: default.options,
                             options_error: default.options_error,
+                            fast_mode: default.fast_mode,
                         },
                     );
                 }

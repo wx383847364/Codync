@@ -39,6 +39,7 @@ pub struct Bot {
     pub fast_mode: bool,
     /// What the agent says about Fast mode: `unknown`, `offered`, `unsupported` or `refused`.
     pub fast_support: String,
+    pub fast_mode_available: Option<bool>,
     /// Why the agent refused it.
     pub fast_issue: Option<String>,
     pub pinned: bool,
@@ -113,6 +114,7 @@ pub struct AgentModel {
     pub name: String,
     pub options: Vec<ModelOption>,
     pub options_error: Option<String>,
+    pub fast_mode: bool,
 }
 
 /// A model setting (effort, fast…) and its values as `(id, name)`.
@@ -124,7 +126,7 @@ pub struct ModelOption {
 }
 
 impl AgentModel {
-    /// 解码 host 成员快照，包含保存故障和待新建会话状态。
+    /// 解码模型目录中的单个条目，只有明确确认的快速模式能力才可用。
     pub fn parse(v: &Value) -> Option<Self> {
         let pair = |v: &Value| {
             let id = v["id"].as_str()?.to_owned();
@@ -141,6 +143,7 @@ impl AgentModel {
             name,
             options: options.collect(),
             options_error: v["optionsError"].as_str().map(str::to_owned),
+            fast_mode: v["fastMode"] == true,
         })
     }
 }
@@ -155,10 +158,14 @@ impl Bot {
             .filter(|id| self.members.iter().any(|member| member == id))
     }
 
-    /// An agent bot unless its agent said it has no Fast mode (an unknown one may: its first
-    /// session settles it), or one that has it on (so it can be turned off).
+    /// 判断聊天是否提供快速模式。CodeBuddy 需要当前会话的能力确认，旧开关偏好不能作为依据。
     pub fn fast_shown(&self) -> bool {
-        !self.group && (self.fast_mode || self.fast_support != "unsupported")
+        !self.group
+            && if self.agent_step.as_deref().unwrap_or(&self.backend) == "codebuddy" {
+                self.fast_mode_available == Some(true)
+            } else {
+                self.fast_mode || self.fast_support != "unsupported"
+            }
     }
 
     /// Why Fast mode isn't in effect, when the agent turned it off itself.
@@ -209,6 +216,7 @@ impl Bot {
                 .collect(),
             fast_mode: v["fastMode"].as_bool().unwrap_or(false),
             fast_support: v["fastModeSupport"].as_str().unwrap_or("unknown").to_owned(),
+            fast_mode_available: v["fastModeAvailable"].as_bool(),
             fast_issue: v["fastModeIssue"].as_str().map(str::to_owned),
             pinned: v["pinned"].as_bool().unwrap_or(false),
             lead: v["lead"] == true,

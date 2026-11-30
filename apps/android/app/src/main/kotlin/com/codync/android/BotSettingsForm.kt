@@ -149,11 +149,17 @@ private fun CardRows.computerRow(state: AppState, online: Boolean) = row {
     }
 }
 
-/** The agent, its model and the fallbacks that carry on for it. */
+/** 展示 Agent、模型和备用链。同一 CodeBuddy 配置优先使用实际会话能力。 */
 private fun CardRows.agentRows(state: AppState, store: AppStore, draft: BotDraft, change: (BotDraft) -> Unit, bot: Bot?, modelReload: Int,
     reloadModels: () -> Unit, addFallback: () -> Unit) {
+    // 配置切换或回退后，目录探测替代不再匹配的 CodeBuddy 会话能力。
+    val sessionBot = bot?.takeIf { saved ->
+        draft.backend != "codebuddy" || saved.backend == draft.backend && saved.agentStep == null &&
+            saved.model.orEmpty() == draft.model.orEmpty() && saved.command.orEmpty() == draft.command.orEmpty() &&
+            (if (saved.managedWorkspace) "" else saved.cwd) == draft.cwd
+    }
     row {
-        AgentModelPicker(state, store::agentModels, draft.backend, draft.model, draft.modelOptions, draft.fastMode ?: false, bot,
+        AgentModelPicker(state, store::agentModels, draft.backend, draft.model, draft.modelOptions, draft.fastMode ?: false, sessionBot,
             { model, options -> change(draft.copy(model = model, modelOptions = options)) }, { change(draft.copy(fastMode = it)) },
             agents = agentChoices(state) + ("custom" to "Custom command"),
             chooseAgent = { if (it != draft.backend) change(draft.withAgent(it)) }, onReload = reloadModels) {

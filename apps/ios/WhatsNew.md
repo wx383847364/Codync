@@ -9,6 +9,7 @@ a version without one gets a generic "Bug fixes and improvements" line. Delete o
 ## 2.56.0
 
 ### zh-Hant
+- CodeBuddy 模型不支援快速模式時，會隱藏設定開關及顯示狀態。
 - 專案列表使用樹狀結構區分群組和未入群機器人，每個機器人只顯示一次。
 - 長按機器人即可複製模型、常駐指令及其他設定，並開啟全新對話。
 - 停止私聊或群組派工後，可修改原訊息並在同一個對話重新傳送。
@@ -16,6 +17,7 @@ a version without one gets a generic "Bug fixes and improvements" line. Delete o
 - 群組上下文依模型的實際視窗顯示百分比，同一會話會引用先前已收到的任務原文與背景。
 
 ### en-US
+- CodeBuddy hides Fast mode controls and status when the current model does not support it.
 - Project sections show group chats and ungrouped bots in a tree, with one sidebar location per bot.
 - Touch and hold a bot to copy its model, standing instructions and settings into a fresh chat.
 - Edit and resend a stopped request in the same private or group chat.

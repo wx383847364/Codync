@@ -11,9 +11,9 @@ import { isReasoningOption, ReasoningSlider } from './ReasoningSlider'
 type Stage = 'closed' | 'settings' | 'agents' | 'models'
 type Choice = { id: string; label: string; leading?: ReactNode }
 
-/** One compact entry for the harness, model, model options and the bot's Fast mode. */
+/** 展示 Agent、模型和模型选项。CodeBuddy 的快速模式仅在当前模型确认支持后显示。 */
 export function AgentModelPicker({ backend, models, selection, onChange, options: chosen, onOptionsChange,
-  sessionNote = true, agents = [], onAgentChange, fastControl, fast = false, children }: {
+  sessionNote = true, agents = [], onAgentChange, fastControl, fast = false, codebuddyFastMode, children }: {
   backend: string
   models: AgentModelsState
   selection: string | null | undefined
@@ -25,6 +25,7 @@ export function AgentModelPicker({ backend, models, selection, onChange, options
   onAgentChange?: (id: string) => void
   fastControl?: ReactNode
   fast?: boolean
+  codebuddyFastMode?: boolean
   children?: ReactNode
 }) {
   const tr = useTr()
@@ -36,6 +37,8 @@ export function AgentModelPicker({ backend, models, selection, onChange, options
   const current = catalog?.models.find((m) => m.id === catalog.currentModelId)
   const value = selection === agentDefault?.id ? '' : (selection ?? '')
   const selected = catalog?.models.find((m) => m.id === (value || agentDefault?.id || catalog.currentModelId))
+  const showsFast = backend !== 'codebuddy' || (codebuddyFastMode ?? selected?.fastMode) === true
+  const fastOn = showsFast && fast
   const modelOptions = value || catalog?.defaultModelOptions ? selected?.options ?? [] : []
   const options: Choice[] = [{ id: '', label: agentDefault?.name ?? (current ? tr('Default · {name}').replaceAll('{name}', () => current.name) : tr('Default')) }, ...available.map((m) => ({ id: m.id, label: m.name }))]
   if (value && !available.some((m) => m.id === value)) options.push({ id: value, label: value })
@@ -62,11 +65,11 @@ export function AgentModelPicker({ backend, models, selection, onChange, options
   }
   return (
     <VStack gap={8} className="agent-picker">
-      <button className="agent-picker-summary" title={[agent?.label ?? backend, modelName, summary, fast ? tr("Fast") : ""].filter(Boolean).join(" · ")} aria-expanded={stage !== 'closed'} onClick={() => open(stage === 'closed' ? 'models' : 'closed')}>
+      <button className="agent-picker-summary" title={[agent?.label ?? backend, modelName, summary, fastOn ? tr("Fast") : ""].filter(Boolean).join(" · ")} aria-expanded={stage !== 'closed'} onClick={() => open(stage === 'closed' ? 'models' : 'closed')}>
         <span className="agent-picker-identity">{agent?.leading}<Text key={backend} className="agent-picker-text-change">{agent?.label ?? backend}</Text></span>
         <span className="agent-picker-model" title={modelName}><span key={modelName} className="agent-picker-text-change">{modelName}</span></span>
         {summary && <span className="agent-picker-effort" title={summary}><span key={summary} className="agent-picker-text-change">{summary}</span></span>}
-        {fast && <Icon name="bolt" size={12} title={tr('Fast mode')} />}
+        {fastOn && <Icon name="bolt" size={12} title={tr('Fast mode')} />}
         <Icon name={stage === 'closed' ? 'chevron.down' : 'chevron.up'} size={10} />
       </button>
       {stage !== 'closed' && <VStack gap={10} className="agent-picker-panel fade-in">
@@ -101,7 +104,7 @@ export function AgentModelPicker({ backend, models, selection, onChange, options
             <div className="agent-picker-options"><SegmentedChoice selection={chosen[o.id] ?? o.default ?? ''} options={o.values.map((v) => ({ id: v.id, label: v.name }))} onChange={(v) => setOption(o.id, v)} /></div>
           </VStack>
         })}
-        {fastControl}
+        {showsFast && fastControl}
         {sessionNote && <Text size="caption" tone="secondary" className="agent-picker-note">{tr('Changing the model starts a new agent session. Chat history is kept.')}</Text>}
       </VStack>}
     </VStack>

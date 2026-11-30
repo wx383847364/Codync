@@ -37,15 +37,15 @@ private enum class PickerStage { Closed, Agents, Models, Settings }
 
 /**
  * Models come from the selected computer's agent, never a bundled list (iOS `AgentModelPicker`).
- * The selected model's settings follow it; Fast mode is its own row while the agent offers it. Without [setFast] (a
- * fallback's model), the bot's own session and Fast mode don't apply, so neither shows.
+ * 展示所选模型的设置。CodeBuddy 的快速模式取决于该模型的探测结果，备用模型没有单独的开关。
  */
 @Composable internal fun AgentModelPicker(state: AppState, load: suspend (String) -> AgentModels, backend: String, selection: String?,
     options: Map<String, String>, fastMode: Boolean, bot: Bot?, choose: (String?, Map<String, String>) -> Unit, setFast: ((Boolean) -> Unit)?,
     agents: List<Pair<String, String>> = emptyList(), chooseAgent: ((String) -> Unit)? = null,
     onReload: () -> Unit = {}, agentDetails: @Composable () -> Unit = {}) {
     val online = state.actualConnection is LinkState.Ready
-    var catalog by remember(backend) { mutableStateOf<AgentModels?>(null) }
+    // 电脑或 Agent 切换后重新加载模型能力。
+    var catalog by remember(state.computer.id, backend) { mutableStateOf<AgentModels?>(null) }
     var loading by remember(backend) { mutableStateOf(false) }
     var failure by remember(backend) { mutableStateOf<String?>(null) }
     var retry by remember(backend) { mutableIntStateOf(0) }
@@ -71,7 +71,12 @@ private enum class PickerStage { Closed, Agents, Models, Settings }
     val agentName = agents.firstOrNull { it.first == backend }?.second ?: backend
     val modelName = if (value.isEmpty()) "Default" else modelChoices.firstOrNull { it.first == value }?.second ?: value
     val levels = modelOptions.mapNotNull { option -> option.values.firstOrNull { it.id == (options[option.id] ?: option.default) }?.name }
-    val summary = (listOf(agentName, modelName) + levels + if (fastMode) listOf("Fast") else emptyList()).joinToString(" · ")
+    val showsFast = setFast != null && if (backend == "codebuddy") {
+        (bot?.fastModeAvailable ?: selectedModel?.fastMode) == true
+    } else {
+        (backend != "custom" && catalog?.fastMode == true) || fastMode || (bot?.backend == backend && bot.fastModeShown)
+    }
+    val summary = (listOf(agentName, modelName) + levels + if (showsFast && fastMode) listOf("Fast") else emptyList()).joinToString(" · ")
     val unfold = tr(if (stage == PickerStage.Closed) "Collapsed" else "Expanded")
     Column(Modifier.fillMaxWidth().animateContentSize(Motion.layoutSize), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().clickable { open(if (stage == PickerStage.Closed) PickerStage.Models else PickerStage.Closed) }
@@ -129,7 +134,6 @@ private enum class PickerStage { Closed, Agents, Models, Settings }
             selectedModel?.optionsError?.let { Text(it, style = Type.caption, color = Palette.warning) }
             failure?.let { Text(it, style = Type.caption, color = Palette.warning) }
             if (setFast != null) {
-                val showsFast = (backend != "custom" && catalog?.fastMode == true) || fastMode || (bot?.backend == backend && bot.fastModeShown)
                 if (showsFast) SwitchRow("Fast mode", bot?.fastModeRefusal.orEmpty(), fastMode, setFast)
                 Text("Changing the model starts a new agent session. Chat history is kept.", style = Type.caption, color = Palette.secondary)
             }

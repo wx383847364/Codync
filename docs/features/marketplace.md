@@ -112,7 +112,7 @@ See [file structure](../architecture/file-structure.md), [bot collaboration](bot
 
 ## Model selection
 
-The shared bot editor requests `agentModels {backend}` from the selected computer. The host starts an isolated ACP session under its probe directory with saved agent credentials, no MCP servers and no prompt, then closes the process. The response is `{models: [{id, name, description, options, optionsError?}], currentModelId, fastMode, defaultModelOptions, modes}` (modes: see Agent modes). The host hands a list in progress to the asks for the same agent that come meanwhile (`auth::InFlight`): an editor asks from the model picker and Permissions at once, and each ask would otherwise start the agent. An ask after the list came (Refresh) fetches it again.
+The shared bot editor requests `agentModels {backend}` from the selected computer. The host starts an isolated ACP session under its probe directory with saved agent credentials, no MCP servers and no prompt, then closes the process. The response is `{models: [{id, name, description, options, optionsError?, fastMode?}], currentModelId, fastMode, defaultModelOptions, modes}` (modes: see Agent modes). The host hands a list in progress to the asks for the same agent that come meanwhile (`auth::InFlight`): an editor asks from the model picker and Permissions at once, and each ask would otherwise start the agent. An ask after the list came (Refresh) fetches it again.
 
 Discovery prefers ACP `configOptions` with category `model` (including grouped options), with conventional `model`/`models` IDs as a compatibility fallback. Older agents may expose `models.availableModels`. Model names and IDs come from the agent; Codync does not bundle a provider catalog. See the [ACP config option contract](https://agentclientprotocol.com/protocol/v1/session-config-options).
 
@@ -124,7 +124,7 @@ The graphical editors summarize harness, model, effort and Fast mode in one expa
 
 ## Fast mode
 
-Claude Code's and Codex's ACP adapters offer Fast mode (faster replies for more usage) as a session config option: Claude's `fast`, Codex's `fast-mode`, each a `select` of `on`/`off` (a boolean for clients that opt into boolean options), listed only while the session's model supports it. Only such an `on`/`off` or boolean option counts: Cursor's `fast` (`true`/`false`) is one of a model's options (see Model selection), so Fast mode leaves it to the bot's `modelOptions`. `fastMode` in `agentModels` says whether the probe session offered it, so it reflects the agent's default model.
+Claude Code's and Codex's ACP adapters offer Fast mode (faster replies for more usage) as a session config option: Claude's `fast`, Codex's `fast-mode`, each a `select` of `on`/`off` (a boolean for clients that opt into boolean options), listed only while the session's model supports it. Only such an `on`/`off` or boolean option counts: Cursor's `fast` (`true`/`false`) is one of a model's options (see Model selection), so Fast mode leaves it to the bot's `modelOptions`. The top-level `fastMode` in `agentModels` reflects the probe session's default model. Each probed model can also report its own `fastMode` capability.
 
 The host keeps each live session's Fast mode option as the agent last listed it: from `session/new` (after the model switch, whose answer can change the options), `session/load`, `session/fork`, `session/set_config_option` answers and `config_option_update` notifications. Before every turn it switches the session to the bot's `fastMode` with `session/set_config_option` when the value differs, so changing the setting needs no agent restart and keeps the context. The adapters start each session or process at their own default, which is why a resumed session is switched again.
 
@@ -137,12 +137,12 @@ The bot's runtime carries what the agent says (`fastModeSupport`, `fastModeIssue
 | `unsupported` | The session's model doesn't (the chat gets an info notice while the bot asks for it). |
 | `refused` | The agent turned it off right after the bot asked, or despite the switch: Claude does this for an account without extra usage and appends the reason to the option's description, which becomes `fastModeIssue`. The host stops asking until the user changes the setting or the host restarts. |
 
-`offered` and `unsupported` are kept across host restarts (`fast-mode.<bot>` in the kv store); a refusal isn't, so a new host asks again.
+For agents other than CodeBuddy, `offered` and `unsupported` are kept across host restarts (`fast-mode.<bot>` in the kv store); a refusal isn't, so a new host asks again. CodeBuddy publishes `fastModeAvailable` after the current session confirms its capability, and checks again after a host restart.
 
-Clients show Fast mode for an agent bot unless its runtime says `unsupported` (an `unknown` bot may offer it; its first session settles it), and always while it's on (so it can be turned off). A group has no Fast mode of its own: its `/fast` sets its members' (see [commands](#commands)). It shows in:
+CodeBuddy settings show Fast mode when the selected model confirms support. An actual session matching the bot's configuration takes priority over the model probe. Chat commands and status follow the running agent, including when a fallback takes over, and require confirmed session support on CodeBuddy. The saved preference is kept independently. For other agents, clients show Fast mode unless runtime says `unsupported`, or while it's on so it can be turned off. A group has no Fast mode of its own: its `/fast` sets its members' (see [commands](#commands)). It shows in:
 
 - Composer: the `/fast` [command](#commands), not a button. The terminal UI also shows `⚡ fast` or `⚡ refused` in the chat header.
-- Bot settings: a Fast mode switch row under Model when the agent's model list offers it (never for a custom command), when the bot's own sessions do, or while it's on. While refused, its detail gives the reason. The terminal UI form always lists the field and notes when the agent doesn't offer it.
+- Bot settings for other agents: a Fast mode switch row under Model when the agent's model list offers it (never for a custom command), when the bot's own sessions do, or while it's on. While refused, its detail gives the reason. The terminal UI form hides the field for CodeBuddy models without confirmed support and shows an availability note for other agents that don't offer it.
 
 ## Agent modes
 
