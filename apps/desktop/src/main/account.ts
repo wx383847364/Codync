@@ -95,6 +95,7 @@ export class AccountService extends EventEmitter {
   private cachedToken: { sessionId: string; jwt: string; until: number } | null = null
   state: AccountState = {
     ready: !this.base,
+    recovering: false,
     configured: !!this.base && !!this.config.cloudURL,
     busy: false,
     error: null,
@@ -123,37 +124,54 @@ export class AccountService extends EventEmitter {
     this.emit('change')
   }
 
-  /** Clerk restores the persisted session first; fresh sign-in choices wait for it. */
+  /** 启动时尝试恢复已保存的会话，首次请求失败后允许用户继续使用或主动登录。 */
   private async restore() {
     if (!this.base) return
+    const attempt = this.signInAttempt
+    // 主动登录接管 Clerk 客户端后，启动恢复的任何迟到结果都应丢弃。
+    const isCurrent = () => attempt === this.signInAttempt
     try {
       const sealed = await fs.readFile(this.storePath)
+      if (!isCurrent()) return
       this.deviceToken = safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(sealed) : sealed.toString('utf8')
-    } catch {}
-    // A saved session counts until Clerk turns it down, so the app isn't shown signed out (the welcome waits
-    // for `ready`) while offline, behind a captive portal or while Clerk is failing: asked again every 30 seconds.
-    while (this.deviceToken) {
+    } catch {
+      if (!isCurrent()) return
+      this.deviceToken = null
+    }
+    if (this.deviceToken && !this.state.recovering) this.set({ recovering: true })
+    while (isCurrent() && this.deviceToken) {
       try {
-        await this.refreshClient()
+        await this.refreshClient(isCurrent)
         break
       } catch (error) {
-        if (error instanceof ClerkError && [401, 403, 404].includes(error.status)) break
+        if (!isCurrent()) return
+        if (error instanceof ClerkError && error.status === 401 && error.code === 'signed_out') {
+          // 只有 Clerk 明确判定会话已退出时才清除旧凭据，网关错误仍可重试。
+          this.deviceToken = null
+          break
+        }
+        // 临时故障时保留旧凭据供后台恢复，界面可以在第一次请求结束后接受操作。
+        if (!this.state.ready) this.set({ ready: true })
+        // 等待网络恢复，期间允许主动登录接管。
         await new Promise((resolve) => setTimeout(resolve, 30_000))
       }
     }
-    await this.signInWithDevTicket()
-    this.set({ ready: true })
+    if (!isCurrent()) return
+    await this.signInWithDevTicket(isCurrent)
+    if (!isCurrent()) return
+    if (this.state.recovering) void this.persist()
+    this.set({ ready: true, recovering: false, ...(this.activeSession ? { error: null } : {}) })
   }
 
-  /** An unpackaged Codync Dev run with a test account's one-time sign-in token (tools/dev-account.mjs): signs in without a browser. */
-  private async signInWithDevTicket() {
+  /** 在未打包的开发环境用一次性测试票据登录，用户主动登录时丢弃迟到的响应。 */
+  private async signInWithDevTicket(isCurrent: () => boolean) {
     const ticket = process.env.CODYNC_DEV_SIGN_IN_TICKET
     if (!ticket || app.isPackaged || identity.environment !== 'dev' || !this.config.clerkPublishableKey?.startsWith('pk_test_') || this.activeSession) return
     try {
-      await this.request<SignInResource>('POST', '/v1/client/sign_ins', { strategy: 'ticket', ticket })
-      await this.refreshClient()
+      await this.request<SignInResource>('POST', '/v1/client/sign_ins', { strategy: 'ticket', ticket }, undefined, isCurrent)
+      if (isCurrent()) await this.refreshClient(isCurrent)
     } catch (error) {
-      this.set({ error: `Test account sign-in failed: ${error instanceof Error ? error.message : String(error)}` })
+      if (isCurrent()) this.set({ error: `Test account sign-in failed: ${error instanceof Error ? error.message : String(error)}` })
     }
   }
 
@@ -166,6 +184,7 @@ export class AccountService extends EventEmitter {
     } catch {}
   }
 
+  /** 调用 Clerk 原生接口，并按当前登录流程接收响应中的客户端和凭据。 */
   private async request<T>(method: 'GET' | 'POST' | 'DELETE', path: string, body?: Record<string, string | boolean>, query?: Record<string, string>, accept?: (response: T) => boolean): Promise<T> {
     if (!this.base) throw new ClerkError(0, "Sign-in isn't configured in this build.")
     const url = new URL(`${this.base}${path}`)
@@ -190,13 +209,13 @@ export class AccountService extends EventEmitter {
     const json = parsed as { response?: T; client?: ClerkClient | null; errors?: { code?: string; long_message?: string; message?: string }[] } & T
     const response = json.response ?? json
     const accepted = res.ok && (!accept || accept(response))
-    // Keep normal token rotation (including sign-out responses), but a rejected browser nonce
-    // must not replace this attempt's client/token.
+    // 继续处理正常的凭据轮转，过期的恢复响应和未通过验证的浏览器回调不得更换客户端。
     if (accepted || !accept) {
       const auth = res.headers.get('authorization')?.trim()
       if (auth !== undefined) {
         this.deviceToken = !auth || auth.toLowerCase() === 'bearer' ? null : auth
-        void this.persist()
+        // 有旧会话待恢复时，先保留磁盘凭据，等恢复完成或新登录确认后再写入。
+        if (!this.state.recovering) void this.persist()
       }
     }
     if (!res.ok) throw new ClerkError(res.status, json.errors?.[0]?.long_message ?? json.errors?.[0]?.message ?? `Clerk error ${res.status}`, json.errors?.[0]?.code)
@@ -219,9 +238,10 @@ export class AccountService extends EventEmitter {
     return active ?? null
   }
 
-  private async refreshClient() {
-    const client = await this.request<ClerkClient | null>('GET', '/v1/client')
-    this.applyClient(client)
+  /** 读取 Clerk 客户端，后台恢复只应用仍属于当前登录流程的响应。 */
+  private async refreshClient(isCurrent?: () => boolean) {
+    const client = await this.request<ClerkClient | null>('GET', '/v1/client', undefined, undefined, isCurrent)
+    if (!isCurrent || isCurrent()) this.applyClient(client)
   }
 
   /** Only a callback verified against this sign-in may finish its browser wait. */
@@ -256,7 +276,7 @@ export class AccountService extends EventEmitter {
     return { callback, signIn: verified as SignInResource }
   }
 
-  /** Why it ended without an account (`sign_in_failed`); null once signed in. */
+  /** 启动指定提供商的登录，返回供 sign_in_failed 使用的失败类别，成功时返回 null。 */
   async signIn(provider: SignInProvider): Promise<SignInFailure | null> {
     if (this.state.busy) return null
     if (!this.base) {
@@ -266,7 +286,10 @@ export class AccountService extends EventEmitter {
     const attempt = ++this.signInAttempt
     const name = PROVIDER_NAMES[provider]
     let failure: SignInFailure | null = null
-    this.set({ busy: true, error: null })
+    // 旧会话尚未确认时，新登录独立进行，磁盘上的旧凭据要保留至新会话确认。
+    const recovering = this.state.recovering || !this.state.ready
+    if (recovering) this.deviceToken = null
+    this.set({ ready: true, recovering, busy: true, error: null })
     try {
       const strategy = `oauth_${provider}`
       const created = await this.request<SignInResource>('POST', '/v1/client/sign_ins', { strategy, redirect_url: REDIRECT })
@@ -300,7 +323,16 @@ export class AccountService extends EventEmitter {
         this.set({ error: "Couldn't sign in. Check your connection and try again." })
       }
     } finally {
-      if (attempt === this.signInAttempt) this.set({ busy: false })
+      if (attempt === this.signInAttempt) {
+        if (recovering && this.activeSession) {
+          void this.persist()
+          this.set({ busy: false, recovering: false })
+        } else {
+          this.set({ busy: false })
+          // 授权失败或取消后，用保留的磁盘凭据继续恢复旧会话。
+          if (recovering) void this.restore()
+        }
+      }
     }
     return failure
   }

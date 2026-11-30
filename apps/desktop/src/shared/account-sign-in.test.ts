@@ -9,12 +9,32 @@ const opened: string[] = []
 const revoked: string[] = []
 const dropped: string[] = []
 const retries: (() => void)[] = []
+let savedToken: string | null = null
 const platform = { open: async (url: string) => { opened.push(url) } }
 const browser = new BrowserAuthentication((url) => platform.open(url))
 const handleURL = (url: string) => browser.handleURL(url)
 const { AccountService } = loadMainModule<typeof import('../main/account.ts')>('account', {
-  'node:events': { EventEmitter }, 'node:fs': { promises: {} }, 'node:path': path,
-  electron: { app: { getVersion: () => '2.33.1' }, ipcMain: {}, safeStorage: {} },
+  'node:events': { EventEmitter },
+  'node:fs': { promises: {
+    // 在内存模拟本机凭据文件，便于检查临时登录是否覆盖旧会话。
+    readFile: async () => {
+      if (savedToken === null) throw new Error('No saved token')
+      return Buffer.from(savedToken)
+    },
+    // 活跃会话建立后的凭据轮转应最终写入同一个文件。
+    writeFile: async (_path: string, token: Buffer) => { savedToken = token.toString('utf8') },
+    // 文件本就不存在时清理仍然成功。
+    rm: async () => { savedToken = null },
+    // 内存测试无需创建真实的账号目录。
+    mkdir: async () => {},
+  } },
+  'node:path': path,
+  electron: {
+    // 固定版本和内存文件对应的虚拟路径。
+    app: { getVersion: () => '2.33.1', getPath: () => '/test' }, ipcMain: {},
+    // 测试验证文件何时写入，由系统 Keychain 负责的加密在此省略。
+    safeStorage: { isEncryptionAvailable: () => false },
+  },
   './auth': { authenticate: browser.authenticate.bind(browser), AuthenticationEnded },
   './cloud': {
     revokeThisDevice: async (_base: string, token: string, userId: string) => { revoked.push(`${userId} ${token}`) },
@@ -121,6 +141,8 @@ test('deleting the account removes the user in Clerk; a failure changes nothing'
   assert.deepEqual(revoked, [], "Clerk's user.deleted revokes it in the cloud")
 })
 
+type AccountRestoreHarness = { deviceToken: string | null; restore(): Promise<void>; state: InstanceType<typeof AccountService>['state'] }
+
 const activeUser = { last_active_session_id: 'session', sessions: [{ id: 'session', status: 'active', user: { id: 'user' } }] }
 
 test('signing out hands the key back only once Clerk signed out, on the token taken before', async () => {
@@ -152,30 +174,111 @@ test('signing out hands the key back only once Clerk signed out, on the token ta
   assert.deepEqual(dropped, ['user'])
 })
 
-test('a saved session stays restoring until Clerk answers; only Clerk turning it down signs out', async () => {
+// 验证暂时无法联网时结束界面等待，并继续后台尝试恢复旧会话。
+test('saved-session restoration unlocks the app after the first failure and can still recover', async () => {
   const answers: (() => Response)[] = [
     () => response({ errors: [{ message: 'busy' }] }, 503),
+    () => response({ error: 'gateway denied' }, 403),
     () => new Response('<html>Hotel Wi-Fi</html>', { status: 200 }),
     () => { throw new Error('Network unavailable') },
     () => response({ response: activeUser }),
   ]
+  // 按顺序模拟服务不可用、门户页面、断网和服务恢复。
   globalThis.fetch = async () => answers.shift()!()
-  type Restoring = { deviceToken: string | null; restore(): Promise<void>; state: InstanceType<typeof AccountService>['state'] }
-  const restoring = new AccountService() as unknown as Restoring
-  restoring.deviceToken = 'saved'
+  const restoring = new AccountService() as unknown as AccountRestoreHarness
+  savedToken = 'saved'
   const restored = restoring.restore()
-  for (let tries = 1; tries <= 3; tries++) {
+  assert.equal(restoring.state.ready, false)
+  for (let tries = 1; tries <= 4; tries++) {
     await until(() => retries.length === 1)
-    assert.equal(restoring.state.ready, false, 'not shown signed out while Clerk can\'t say')
+    assert.equal(restoring.state.ready, true, 'the account UI can be used while the service is unavailable')
+    assert.equal(restoring.state.recovering, true)
+    assert.equal(restoring.deviceToken, 'saved', 'temporary failures keep the saved credential')
     retries.shift()!()
   }
   await restored
   assert.equal(restoring.state.ready, true)
   assert.equal(restoring.state.user?.userId, 'user')
+  assert.equal(restoring.state.recovering, false)
 
-  globalThis.fetch = async () => response({ errors: [{ message: 'Signed out' }] }, 401)
-  const declined = new AccountService() as unknown as Restoring
-  declined.deviceToken = 'saved'
+  // Clerk 明确拒绝旧凭据时不再用它进行后续登录。
+  globalThis.fetch = async () => response({ errors: [{ code: 'signed_out', message: 'Signed out' }] }, 401)
+  const declined = new AccountService() as unknown as AccountRestoreHarness
+  savedToken = 'saved'
   await declined.restore()
-  assert.deepEqual([declined.state.ready, declined.state.user], [true, null])
+  assert.deepEqual([declined.state.ready, declined.state.user, declined.deviceToken], [true, null, null])
+})
+
+// 模拟用户登录时收到旧会话的迟到响应，确认它无法覆盖新登录的凭据或界面状态。
+test('manual sign-in starts afresh and ignores a late saved-session response', async () => {
+  opened.length = 0
+  const account = new AccountService()
+  const restoring = account as unknown as AccountRestoreHarness
+  savedToken = 'saved'
+  let finishRestore: ((value: Response) => void) | undefined
+  // 给首次恢复请求保留手动完成的机会，后续请求走新的浏览器登录。
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input))
+    if (url.pathname === '/v1/client' && !finishRestore) {
+      assert.equal(new Headers(init?.headers).get('Authorization'), 'saved')
+      // 保持旧请求挂起，直到用户已经发起新的授权。
+      return new Promise((resolve) => { finishRestore = resolve })
+    }
+    if (url.pathname.endsWith('/sign_ins')) {
+      assert.equal(new Headers(init?.headers).get('Authorization'), null)
+      return new Response(JSON.stringify({ response: { id: 'new-login' } }), { headers: { Authorization: 'new-client' } })
+    }
+    if (url.pathname.endsWith('/prepare_first_factor')) {
+      assert.equal(new Headers(init?.headers).get('Authorization'), 'new-client')
+      return response({ response: { first_factor_verification: { external_verification_redirect_url: 'https://browser.example.test' } } })
+    }
+    if (url.pathname.endsWith('/new-login')) return response({ response: { id: 'new-login', status: 'complete' } })
+    return response({ response: activeUser })
+  }
+  const restore = restoring.restore()
+  await until(() => !!finishRestore)
+  const signIn = account.signIn('google')
+  await until(() => opened.length === 1)
+  finishRestore!(new Response(JSON.stringify({ response: activeUser, client: activeUser }), { headers: { Authorization: 'old-client' } }))
+  await restore
+  assert.deepEqual([account.state.ready, account.state.user, restoring.deviceToken, savedToken], [true, null, 'new-client', 'saved'])
+  handleURL('test.codync://callback?rotating_token_nonce=current')
+  assert.equal(await signIn, null)
+  assert.equal(account.state.user?.userId, 'user')
+})
+
+// 浏览器未打开时验证旧凭据仍在磁盘，并且后台恢复能继续使用它。
+test('a failed fresh sign-in still restores the saved session', async () => {
+  const account = new AccountService()
+  const restoring = account as unknown as AccountRestoreHarness
+  savedToken = 'saved'
+  let oldRequests = 0
+  const originalOpen = platform.open
+  // 模拟系统没有可打开授权链接的浏览器。
+  platform.open = async () => { throw new Error('No browser') }
+  // 首次后台请求遇到临时错误，随后恢复请求必须仍携带旧凭据。
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input))
+    if (url.pathname === '/v1/client') {
+      assert.equal(new Headers(init?.headers).get('Authorization'), 'saved')
+      return ++oldRequests === 1 ? response({ error: 'unavailable' }, 503) : response({ response: activeUser })
+    }
+    if (url.pathname.endsWith('/sign_ins')) {
+      return new Response(JSON.stringify({ response: { id: 'temporary-client' } }), { headers: { Authorization: 'temporary' } })
+    }
+    return response({ response: { first_factor_verification: { external_verification_redirect_url: 'https://browser.example.test' } } })
+  }
+  try {
+    const restore = restoring.restore()
+    // 已完成首个检查，后台定时重试仍在等待，用户可以立即发起 OAuth。
+    await until(() => retries.length === 1)
+    assert.equal(await account.signIn('apple'), 'error')
+    retries.shift()!()
+    await restore
+    // 等待手动登录失败后启动的恢复完成。
+    await until(() => account.state.user?.userId === 'user' && !account.state.recovering)
+    assert.equal(savedToken, 'saved')
+  } finally {
+    platform.open = originalOpen
+  }
 })
