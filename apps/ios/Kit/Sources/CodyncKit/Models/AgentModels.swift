@@ -9,6 +9,8 @@ public struct AgentModels: Decodable, Sendable {
         /// The model's own settings (effort, fast…); absent from hosts that don't list them.
         public let options: [Option]?
         public let optionsError: String?
+        /// 隔离会话确认该模型是否提供独立快速模式。
+        public let fastMode: Bool?
     }
 
     /// A model setting and the values the agent accepts.

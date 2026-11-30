@@ -110,7 +110,7 @@ function CreatedBy({ bot, creator }: { bot: Bot; creator: string }) {
   )
 }
 
-/** Bot settings, in sections in the Settings style (`CardSection`). */
+/** 展示机器人的设置分区，同一 CodeBuddy 配置优先使用实际会话确认的快速模式能力。 */
 function BotSettingsForm({ draft, onChange, error, plugins, part = 'all' }: {
   draft: BotDraft
   onChange: (update: (d: BotDraft) => BotDraft) => void
@@ -130,6 +130,10 @@ function BotSettingsForm({ draft, onChange, error, plugins, part = 'all' }: {
   const setModelOptions = useCallback((modelOptions: Record<string, string>) => onChange((d) => ({ ...d, modelOptions })), [onChange])
   const models = useAgentModels(draft.backend)
   const saved = draft.id ? (store.bots.get(draft.id) ?? null) : null
+  // 备用步骤或修改后的配置尚未确认，使用所选模型的目录能力。
+  const codebuddySession = draft.backend === 'codebuddy' && saved?.backend === draft.backend && !saved.agentStep &&
+    (saved.model ?? '') === (draft.model ?? '') && (saved.command ?? '') === (draft.command ?? '') &&
+    (saved.managedWorkspace ? '' : saved.cwd) === draft.cwd ? saved : null
 
   const backends = store.hello?.backends ?? []
   const backend = backends.find((b) => b.id === draft.backend)
@@ -147,8 +151,9 @@ function BotSettingsForm({ draft, onChange, error, plugins, part = 'all' }: {
       onChange={setModel} options={draft.modelOptions ?? {}} onOptionsChange={setModelOptions}
       agents={[...backends.map(agentChoice), { id: 'custom', label: 'Custom command', leading: <AgentIcon registry="custom" size={14} /> }]}
       onAgentChange={(id) => onChange((d) => withBackend(d, id))} fast={draft.fastMode ?? false}
-      fastControl={((draft.backend !== 'custom' && models.catalog?.fastMode) || draft.fastMode || (saved?.backend === draft.backend && fastModeShown(saved))) ?
-        <SwitchRow title="Fast mode" detail={saved ? fastModeRefusal(saved) : null} on={draft.fastMode ?? false} onChange={(on) => set('fastMode', on)} /> : null}>
+      codebuddyFastMode={codebuddySession?.fastModeAvailable}
+      fastControl={(draft.backend === 'codebuddy' || (draft.backend !== 'custom' && models.catalog?.fastMode) || draft.fastMode || (saved?.backend === draft.backend && fastModeShown(saved))) ?
+        <SwitchRow title="Fast mode" detail={fastModeRefusal(draft.backend === 'codebuddy' ? codebuddySession : saved)} on={draft.fastMode ?? false} onChange={(on) => set('fastMode', on)} /> : null}>
       {ownRest && <Text size="caption" tone="secondary">{restLine(ownRest, Date.now())}</Text>}
       {backend && !backend.available && <Text size="caption" tone="attention">{backend.installHint}</Text>}
       {draft.backend === 'custom' && <input className="field-box bot-command" value={draft.command ?? ''} placeholder="ACP command, e.g. my-agent --acp" spellCheck={false} onChange={(e) => set('command', e.target.value || null)} />}

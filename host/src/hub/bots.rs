@@ -196,6 +196,64 @@ mod tests {
     use crate::remote::identity::Identity;
     use crate::store::{EntryKind, Lane, Store};
 
+    /// `CodeBuddy` 的快速模式需要匹配当前模型和工作区的会话确认，原偏好仍随配置保留。
+    #[tokio::test]
+    async fn codebuddy_fast_mode_support_tracks_the_current_session_configuration() {
+        use crate::agent::config::FastModeSupport;
+        use crate::hub::AgentStep;
+
+        let dir = std::env::temp_dir().join(format!("codync-codebuddy-fast-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let hub = Hub::new(store, "fast-mode-test".into(), Identity::load_or_create(&dir).unwrap(), "test".into(), 0);
+        let mut cfg: BotConfig = serde_json::from_value(json!({
+            "id":"source", "name":"Reviewer", "backend":"codebuddy", "cwd":dir,
+            "model":"supported", "fastMode":true
+        }))
+        .unwrap();
+        hub.store.save_bot(&cfg).unwrap();
+        // 即使旧记录标记为提供快速模式，仍需要当前会话确认。
+        hub.store.kv_set("fast-mode.source", "offered").unwrap();
+        hub.spawn_bot(cfg.clone());
+        let pending = hub.bot_value_for_test(&cfg.id);
+        assert_eq!(pending["fastModeSupport"], "unknown");
+        assert!(pending.get("fastModeAvailable").is_none());
+
+        // 模拟实际会话确认支持，并确保切换模型后该确认失效。
+        hub.set_runtime(&cfg.id, |rt| {
+            rt.fast_mode = FastModeSupport::Offered;
+            rt.codebuddy_fast_scope = Some((cfg.cwd.clone(), cfg.model.clone(), None));
+        });
+        assert_eq!(hub.bot_value_for_test(&cfg.id)["fastModeAvailable"], true);
+        cfg.model = Some("unsupported".into());
+        hub.store.save_bot(&cfg).unwrap();
+        let changed = hub.bot_value_for_test(&cfg.id);
+        assert!(changed.get("fastModeAvailable").is_none());
+        assert_eq!(changed["fastMode"], true);
+
+        // 主 Agent 是 CodeBuddy 时，聊天仍可使用实际运行的 Codex 所提供的快速模式。
+        let codex = BotConfig { backend: "codex".into(), ..cfg.clone() };
+        hub.set_runtime(&cfg.id, |rt| {
+            rt.agent_step = Some(AgentStep::new(&codex, 1, None));
+            rt.fast_mode = FastModeSupport::Offered;
+        });
+        let fallback = hub.bot_value_for_test(&cfg.id);
+        assert_eq!(fallback["fastModeSupport"], "offered");
+        assert!(fallback.get("fastModeAvailable").is_none());
+
+        // 反向回退时，应公开 CodeBuddy 实际会话确认的不支持结果。
+        hub.store.save_bot(&codex).unwrap();
+        hub.set_runtime(&cfg.id, |rt| {
+            rt.agent_step = Some(AgentStep::new(&cfg, 1, None));
+            rt.fast_mode = FastModeSupport::Unsupported;
+            rt.codebuddy_fast_scope = Some((cfg.cwd.clone(), cfg.model.clone(), None));
+        });
+        let fallback = hub.bot_value_for_test(&cfg.id);
+        assert_eq!(fallback["fastModeSupport"], "unsupported");
+        assert_eq!(fallback["fastModeAvailable"], false);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// 副本沿用显式项目和 Agent 配置，源会话、历史和隐藏身份都不随之转移。
     #[tokio::test]
     async fn duplication_copies_project_config_but_leaves_the_original_session_and_history() {

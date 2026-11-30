@@ -90,6 +90,8 @@ export interface Bot {
    *  or `refused` (it turned it off; `fastModeIssue` says why). */
   fastModeSupport: string
   fastModeIssue: string | null
+  /** CodeBuddy 当前会话确认的能力；缺失时表示尚未确认。 */
+  fastModeAvailable?: boolean
   /** Agents that carry on, in order, when the bot's own can't answer. */
   fallbacks: Fallback[]
   /** The bot may set its own fallbacks; null from an older host (no fallbacks there). */
@@ -182,6 +184,7 @@ export function normalizeBot(raw: Partial<Bot> & { id: string }): Bot {
     fastMode: raw.fastMode ?? false,
     fastModeSupport: raw.fastModeSupport ?? 'unknown',
     fastModeIssue: raw.fastModeIssue ?? null,
+    fastModeAvailable: raw.fastModeAvailable,
     fallbacks: raw.fallbacks ?? [],
     selfFallbacks: raw.selfFallbacks ?? null,
     agentStep: raw.agentStep ?? null,

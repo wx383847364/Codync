@@ -74,19 +74,26 @@ struct AgentModelPicker: View {
         return selectedModel?.options ?? []
     }
 
+    /// CodeBuddy 根据当前模型的确认结果显示开关，其他 Agent 继续使用会话和已保存设置。
     private var showsFastMode: Bool {
         guard let fastMode else { return false }
+        if backend == "codebuddy" {
+            if let available = bot?.fastModeAvailable { return available }
+            return catalogScope == "\(store.computer.id)/\(backend)" && selectedModel?.fastMode == true
+        }
         return (backend != "custom" && catalog?.fastMode == true) || fastMode.wrappedValue
             || (bot?.backend == backend && bot?.fastModeShown == true)
     }
 
     private var agentName: String { agents.first { $0.0 == backend }?.1 ?? backend }
     private var modelName: String { value.wrappedValue.isEmpty ? L10n.tr("Default") : modelChoices.first { $0.0 == value.wrappedValue }?.1 ?? value.wrappedValue }
+    /// 概括模型和推理档位，快速模式仅在设置可用并已开启时显示。
     private var summary: String {
+        // 将当前推理档位转换成 Agent 返回的显示名称。
         let settings = modelOptions.compactMap { option in
             option.values.first { $0.id == (options[option.id] ?? option.default) }?.name
         }
-        return ([agentName, modelName] + settings + (fastMode?.wrappedValue == true ? ["Fast"] : [])).joined(separator: " · ")
+        return ([agentName, modelName] + settings + (showsFastMode && fastMode?.wrappedValue == true ? ["Fast"] : [])).joined(separator: " · ")
     }
 
     private func open(_ next: Stage) {

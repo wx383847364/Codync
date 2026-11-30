@@ -2,6 +2,7 @@
 
 use super::Hub;
 use crate::LockExt;
+use crate::agent::config::FastModeSupport;
 use crate::store::BotRow;
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -34,10 +35,7 @@ impl Hub {
                 }
             }
             // A group has no agent: Fast mode belongs to its members.
-            crate::hub::Runtime {
-                fast_mode: crate::agent::config::FastModeSupport::default(),
-                ..self.group_runtime(cfg)
-            }
+            crate::hub::Runtime { fast_mode: FastModeSupport::default(), ..self.group_runtime(cfg) }
         } else {
             self.runtime.locked().get(&cfg.id).cloned().unwrap_or_default()
         };
@@ -50,14 +48,40 @@ impl Hub {
         v["storageError"] = rt.storage_error.into();
         v["pendingNewSession"] = rt.pending_new_session.into();
         v["workingChat"] = rt.lane.as_ref().map(|l| l.chat.clone()).into();
-        v["fastModeSupport"] = rt.fast_mode.as_str().into();
+        // 聊天使用当前步骤的能力，模型和启动命令应取自同一步骤。
+        let (agent, model, command) = rt.agent_step.as_ref().map_or(
+            (cfg.backend.as_str(), cfg.model.as_deref(), cfg.command.as_deref()),
+            |step| {
+                let command = cfg
+                    .fallbacks
+                    .iter()
+                    .find(|fallback| fallback.backend == step.agent)
+                    .and_then(|fallback| fallback.command.as_deref());
+                (step.agent.as_str(), step.model.as_deref(), command)
+            },
+        );
+        let fast = if agent == "codebuddy" {
+            let confirmed = rt.codebuddy_fast_scope.as_ref().is_some_and(|(cwd, selected, launch)| {
+                cwd == &cfg.cwd && selected.as_deref() == model && launch.as_deref() == command
+            });
+            if confirmed {
+                v["fastModeAvailable"] =
+                    matches!(rt.fast_mode, FastModeSupport::Offered | FastModeSupport::Refused(_)).into();
+                &rt.fast_mode
+            } else {
+                &FastModeSupport::Unknown
+            }
+        } else {
+            &rt.fast_mode
+        };
+        v["fastModeSupport"] = fast.as_str().into();
         if !cfg.is_group() {
             v["mainSessionRevision"] = rt.main_session_revision.into();
             v["guidingDeliveryId"] = rt.guiding_delivery_id.into();
             v["agentStep"] = json!(rt.agent_step);
             v["resting"] = json!(crate::agent::fallback::resting(&self.store, cfg, crate::store::now_ms()));
         }
-        v["fastModeIssue"] = rt.fast_mode.issue().into();
+        v["fastModeIssue"] = fast.issue().into();
         v["unread"] = self.store.unread(&cfg.id, row.read_rev).into();
         let preview = last.as_ref().map(|l| match &l.author {
             // A group names who spoke.

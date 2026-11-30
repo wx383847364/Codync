@@ -83,9 +83,18 @@ pub fn spawn(hub: Arc<Hub>, base: BotConfig) -> BotHandle {
     });
     let dreamer = memory::spawn_dreamer(hub.clone(), cfg.id.clone());
     let lane = Lane::main(&cfg.id);
-    let fast_support = FastModeSupport::from_stored(hub.store.kv_get(&fast_mode::stored_key(&cfg.id)).as_deref());
+    // 旧版本按机器人保存的能力无法确认 CodeBuddy 当前的模型。
+    let fast_support = if cfg.backend == "codebuddy" {
+        FastModeSupport::Unknown
+    } else {
+        FastModeSupport::from_stored(hub.store.kv_get(&fast_mode::stored_key(&cfg.id)).as_deref())
+    };
     let support = fast_support.clone();
-    hub.set_runtime(&cfg.id, |r| r.fast_mode = support);
+    // actor 重建后，只有重新打开的会话可以确认 CodeBuddy 能力。
+    hub.set_runtime(&cfg.id, |r| {
+        r.fast_mode = support;
+        r.codebuddy_fast_scope = None;
+    });
     let actor = Actor {
         hub,
         base,

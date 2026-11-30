@@ -12,6 +12,9 @@ for line in sys.stdin:
     else:
         model = requested or model
         level = "high" if model == "second" else "medium"
-        result = {"result": {"configOptions": [{"id": "effort", "type": "select", "category": "thought_level",
-            "currentValue": level, "options": [{"value": "medium"}, {"value": "high"}]}]}}
+        options = [{"id": "effort", "type": "select", "category": "thought_level",
+            "currentValue": level, "options": [{"value": "medium"}, {"value": "high"}]}]
+        if model == "second":
+            options.append({"id": "fast-mode", "type": "boolean", "currentValue": False})
+        result = {"result": {"configOptions": options}}
     print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], **result}), flush=True)

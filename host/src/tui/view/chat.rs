@@ -66,7 +66,8 @@ pub(super) fn chat(buf: &mut Buffer, r: Rect, app: &mut App, narrow: bool) {
             None => "ask",
             Some(id) => app.mode_name(&b.backend, id),
         };
-        let fast = match (b.fast_mode, b.fast_refusal().is_some()) {
+        // 仅在会话可用且用户开启时显示快速模式状态。
+        let fast = match (b.fast_mode && b.fast_shown(), b.fast_refusal().is_some()) {
             (true, true) => " · ⚡ refused",
             (true, false) => " · ⚡ fast",
             _ => "",

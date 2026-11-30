@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useStore } from '../../store/context'
 import type { AgentMode } from '@shared/approvals'
 import { errorText } from './drafts'
@@ -15,7 +15,7 @@ export interface ModelOption {
 
 /** Model identifiers and display names advertised by the selected computer's ACP agent. */
 export interface AgentModels {
-  models: { id: string; name: string; description?: string | null; options?: ModelOption[]; optionsError?: string }[]
+  models: { id: string; name: string; description?: string | null; options?: ModelOption[]; optionsError?: string; fastMode?: boolean }[]
   currentModelId?: string | null
   /** The agent offers Fast mode (absent on older hosts). */
   fastMode?: boolean
@@ -32,23 +32,18 @@ export interface AgentModelsState {
   reload: () => void
 }
 
-/** Models come from the selected computer's agent, never a bundled provider list. */
+/** 加载当前电脑上所选 Agent 的目录，切换电脑或 Agent 后立即停止使用上一份能力数据。 */
 export function useAgentModels(backend: string): AgentModelsState {
   const store = useStore()
   const online = store.connection.kind === 'online'
-  const [catalog, setCatalog] = useState<AgentModels | null>(null)
-  const scope = useRef<string | null>(null)
+  const scope = `${store.computer.id}/${backend}`
+  const [loaded, setLoaded] = useState<{ scope: string; catalog: AgentModels } | null>(null)
   const [loading, setLoading] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
   const [retry, setRetry] = useState(0)
   const custom = backend === 'custom'
 
   useEffect(() => {
-    const key = `${store.computer.id}/${backend}`
-    if (scope.current !== key) {
-      setCatalog(null)
-      scope.current = key
-    }
     setFailure(null)
     setLoading(false)
     if (custom) return
@@ -61,13 +56,14 @@ export function useAgentModels(backend: string): AgentModelsState {
     setLoading(true)
     client
       .call<AgentModels>('agentModels', { backend }, 300_000)
-      .then((res) => !cancelled && setCatalog(res))
+      // 将作用域和响应一起保存，迟到的请求不能覆盖当前目录。
+      .then((catalog) => !cancelled && setLoaded({ scope, catalog }))
       .catch((e: unknown) => !cancelled && setFailure(`Couldn't load models: ${errorText(e)}`))
       .finally(() => !cancelled && setLoading(false))
     return () => {
       cancelled = true
     }
-  }, [store.computer.id, store.client, backend, online, retry, custom])
+  }, [scope, store.client, backend, online, retry, custom])
 
-  return { catalog, loading, failure, reload: () => setRetry((r) => r + 1) }
+  return { catalog: loaded?.scope === scope ? loaded.catalog : null, loading, failure, reload: () => setRetry((r) => r + 1) }
 }

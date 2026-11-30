@@ -24,6 +24,7 @@ fn created_by(app: &App, id: &str) -> Option<String> {
     Some(format!("created by {creator} · {} {day}", MONTHS[month]))
 }
 
+/// 渲染机器人设置表单，省略当前模型不提供的快速模式设置。
 pub(super) fn form_view(buf: &mut Buffer, area: Rect, app: &App, f: &Form) {
     let t = theme();
     let r = centered(area, 88, 42);
@@ -45,6 +46,9 @@ pub(super) fn form_view(buf: &mut Buffer, area: Rect, app: &App, f: &Form) {
     let mut y = inner.y + 1;
     let agent_name = app.agent_name(&f.backend);
     for (i, field) in FIELDS.iter().enumerate() {
+        if !app.form_field_shown(f, *field) {
+            continue;
+        }
         let active = i == f.field;
         let base = if active { t.sel } else { t.panel };
         let lab = match field {

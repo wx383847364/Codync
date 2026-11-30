@@ -76,7 +76,9 @@ impl Actor {
             self.set_session(Some(&slot), None);
         }
         let left_session = self.session_id.clone();
-        self.cfg = fallback::effective(&self.base, target);
+        let next = fallback::effective(&self.base, target);
+        self.reset_codebuddy_fast_support(&next.backend);
+        self.cfg = next;
         let key = parked_key(&bot, &self.cfg.backend);
         let parked = self.hub.store.kv_get(&key).filter(|s| !s.is_empty());
         logged(&bot, "take the agent's parked session", self.hub.store.kv_delete(&key));
