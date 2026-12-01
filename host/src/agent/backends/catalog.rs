@@ -306,7 +306,8 @@ pub const HARNESSES: &[Harness] = &[
         id: "codebuddy",
         name: "CodeBuddy Code",
         bins: &["codebuddy", "cbc"],
-        local: Some("{bin} --acp"),
+        // 直接加载电脑工具，避免 CodeBuddy 为延迟包装器和实际调用复用同一个审批 ID。
+        local: Some(r#"{bin} --acp --tools "default,NoDefer(mcp__computer__*)""#),
         registry: Some("codebuddy-code"),
         setup: "Install CodeBuddy Code (npm install -g @tencent-ai/codebuddy-code) and sign in with `codebuddy`.",
         install: Some(Install::Npm("@tencent-ai/codebuddy-code")),
