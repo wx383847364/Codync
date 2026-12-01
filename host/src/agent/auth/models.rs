@@ -68,6 +68,7 @@ pub async fn models(store: &Store, backend: &str) -> Result<Value> {
             Value::Null
         };
         let mut catalog = model_catalog(&session, &options);
+        label_model_choices(backend, &mut catalog);
         catalog["modes"] =
             crate::agent::modes::Modes::from_session(&session, backend).map_or(json!([]), |m| m.catalog());
         if backend != "cursor" {
@@ -78,6 +79,19 @@ pub async fn models(store: &Store, backend: &str) -> Result<Value> {
     .await;
     acp.kill().await;
     result.context("the agent's model list timed out")?
+}
+
+/// 按腾讯的限免入口 ID 标记模型，只修改目录显示名，选择时仍使用原 ID。
+fn label_model_choices(backend: &str, catalog: &mut Value) {
+    if !matches!(backend, "codebuddy" | "workbuddy") {
+        return;
+    }
+    if let Some(model) = catalog["models"]
+        .as_array_mut()
+        .and_then(|models| models.iter_mut().find(|model| model["id"] == "hy4flash-free"))
+    {
+        model["name"] = json!("Hy4 flash (Free)");
+    }
 }
 
 /// 在隔离会话中切换模型，读取该模型的推理档位和快速模式能力。
@@ -349,6 +363,28 @@ mod tests {
             model_catalog(&json!({}), &Value::Null),
             json!({"models": [], "currentModelId": null, "fastMode": false, "defaultModelOptions": true})
         );
+    }
+
+    /// 两条同名记录只标记限免入口，其他执行器可继续使用自己的同名 ID。
+    #[test]
+    fn model_picker_labels_only_tencent_free_route() {
+        let session = json!({"configOptions": [{
+            "id": "model", "category": "model", "type": "select", "currentValue": "hy4flash-free",
+            "options": [
+                {"value": "hy4flash-free", "name": "Hy4 flash"},
+                {"value": "hy4flash", "name": "Hy4 flash"}
+            ]
+        }]});
+        let catalog = model_catalog(&session, &Value::Null);
+        for backend in ["codebuddy", "workbuddy", "custom"] {
+            let mut choices = catalog.clone();
+            label_model_choices(backend, &mut choices);
+            let expected_name = if backend == "custom" { "Hy4 flash" } else { "Hy4 flash (Free)" };
+            assert_eq!(choices["models"][0]["name"], expected_name);
+            assert_eq!(choices["models"][0]["id"], "hy4flash-free");
+            assert_eq!(choices["models"][1], catalog["models"][1]);
+            assert_eq!(choices["currentModelId"], "hy4flash-free");
+        }
     }
 
     #[test]
