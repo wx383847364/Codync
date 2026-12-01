@@ -134,16 +134,30 @@ fn workbuddy_cli_is_not_codebuddy_code() {
     assert!(belongs_to_other("workbuddy", "/opt/homebrew/bin/codebuddy"));
 }
 
+/// 验证 `CodeBuddy` 使用查找到的 CLI 路径和电脑工具参数，且 `WorkBuddy` 不会选用该路径。
 #[test]
-fn a_codebuddy_on_path_is_not_workbuddy() {
+fn codebuddy_loads_computer_tools_directly_with_the_discovered_cli() {
     let dir = TempDir::new();
-    write_cli(&dir.0, "codebuddy");
-    let _path = TestSearchPath::set(dir.0.clone());
-    let on_path = dir.0.to_string_lossy().into_owned();
-    let from_path =
-        |c: &registry::Candidate| matches!(c, registry::Candidate::Ready(cmd) if cmd.program.contains(&on_path));
-    assert!(launch_candidates("codebuddy").unwrap().iter().any(from_path), "CodeBuddy Code's own CLI");
-    assert!(!launch_candidates("workbuddy").is_ok_and(|c| c.iter().any(from_path)), "never WorkBuddy's");
+    let bin = dir.0.join("CodeBuddy CLI");
+    std::fs::create_dir(&bin).expect("create a CLI directory containing a space");
+    write_cli(&bin, "codebuddy");
+    let _path = TestSearchPath::set(bin.clone());
+    let cli = bin.join(if cfg!(windows) { "codebuddy.cmd" } else { "codebuddy" });
+    let program = shell::quote(&cli.to_string_lossy());
+    let candidates = launch_candidates("codebuddy").expect("find CodeBuddy's CLI");
+    let Some(registry::Candidate::Ready(cmd)) = candidates.first() else {
+        panic!("the installed CodeBuddy CLI should start first");
+    };
+    assert_eq!(cmd.program, program);
+    assert_eq!(cmd.args, r#"--acp --tools "default,NoDefer(mcp__computer__*)""#);
+    assert!(
+        // WorkBuddy 只认自己的应用内 CLI，即使 PATH 里有 CodeBuddy。
+        !launch_candidates("workbuddy").is_ok_and(|candidates| candidates.iter().any(|candidate| {
+            // 用完整路径检查是否选错了 CLI。
+            matches!(candidate, registry::Candidate::Ready(cmd) if cmd.program == program)
+        })),
+        "WorkBuddy must use its own CLI"
+    );
 }
 
 #[test]
