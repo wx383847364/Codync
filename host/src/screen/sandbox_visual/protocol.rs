@@ -14,7 +14,7 @@ pub(in crate::screen) fn tools() -> [Value; 4] {
     [
         tool(
             START,
-            "Start a user-requested test in a locally registered Codync worktree or development server. Supply exactly one target ID and the required checks.",
+            "Start an isolated test in a registered Codync worktree or development server when your own authorized visual tools lack a required capability, or when the user requests Codync's isolated test. Supply exactly one target ID and the required checks. Report denied access on the original route.",
             &["goal", "steps"],
             &json!({
                 "worktreeId":{"type":"string"}, "devServerId":{"type":"string"}, "goal":{"type":"string"},
@@ -24,7 +24,7 @@ pub(in crate::screen) fn tools() -> [Value; 4] {
         ),
         tool(
             LOOK,
-            "Read the current controls and state. A screenshot is optional. Set step to the 1-based check number to record the observation.",
+            "Read controls and state first. Request a screenshot only for visual evidence; crop it when possible. If the picture is unavailable to you, the saved screenshot can be reviewed in chat. Set step to the 1-based check number.",
             &["sessionId"],
             &json!({
                 "sessionId":session, "step":{"type":"integer","minimum":1}, "screenshot":{"type":"boolean"},

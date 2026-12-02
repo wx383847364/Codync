@@ -45,16 +45,17 @@ pub enum Server {
     Network,
 }
 
-const INSTRUCTIONS: &str = "Operate this computer's apps like a person would, in the background where you can: \
+const INSTRUCTIONS: &str = "When using Codync's regular desktop tools, work in the background where you can: \
 find the window (list_windows, list_apps, launch_app), look at it (get_window_state: its controls and a screenshot), \
-act on a control by its element_token, then look again. Use pixel coordinates only for what has no control. \
+act on a control by its element_token, then look again. When supported, set include_screenshot=false for control-only checks. Use pixel coordinates only for what has no control. \
 Use built-in shell and file tools for routine command and file work. Report if those tools are unavailable. Use a terminal window when the task specifically requires its UI or an existing interactive session, and respect shell and file tool denials. \
 Never type a password yourself: use type_login with a saved login (request_login asks the user for one). \
 Don't approve payments: ask the user to do that from their phone. \
-For a registered Codync worktree or local development server, use start_visual_test, look_visual_test, act_visual_test and end_visual_test. \
-Use control and state assertions before requesting an image. \
-For explicit Codex delegation, when run_visual_test is listed, give it the whole visual test in one call. Report its verdict and any blocker. \
-Use the regular desktop tools as a fallback when delegation is unavailable.";
+For visual tests, prefer your own authorized browser, computer-use, or visual inspection tools if they can perform the required steps on the requested target. \
+When those tools lack a required capability, or the user asks for Codync's isolated test, use start_visual_test, look_visual_test, act_visual_test and end_visual_test for a registered worktree or local development server. \
+For other targets, use the regular Codync desktop tools only when they can fulfill the request with existing permissions. Use control and state assertions before requesting an image. If pixels are required and you cannot inspect them, save the screenshot and report needs_confirmation. \
+Use run_visual_test only for explicit Codex delegation, when it is listed. Give it the whole test in one call and report its verdict or blocker. \
+Follow the existing permissions on every route. Report denied access without switching tools to bypass it.";
 
 /// Serves MCP on stdio until the agent closes it.
 /// 读取会话工具桥的群身份并在每个 HTTP 请求中带上。
