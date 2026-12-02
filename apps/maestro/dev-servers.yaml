@@ -3,7 +3,7 @@
 # paired with the host (a worktree's sandbox, docs/guides/dev-app.md#worktree-sandboxes), so run it apart from `welcome`,
 # whose clearState undoes that; the flow makes its own bot there:
 #   maestro --device "<simulator udid>,<adb serial>" test --shard-all 2 --include-tags dev-servers \
-#     -e HOST_PORT=<sandbox port> -e HOST_TOKEN="$(cat ~/.codync-dev-<sandbox name>/token)" apps/maestro
+#     -e HOST_PORT=<sandbox port> -e HOST_TOKEN="$(cat <sandbox data path printed by npm run dev>/token)" apps/maestro
 appId: com.pokai.Codync.ios.dev
 tags:
   - dev-servers

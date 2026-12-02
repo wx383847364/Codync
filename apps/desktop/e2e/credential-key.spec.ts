@@ -1,15 +1,13 @@
 import { test, expect } from '@playwright/test'
 import { spawnSync } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { SANDBOX_PREFIX } from '../src/shared/dev-sandbox.ts'
 import { attach, sandbox } from './sandbox.ts'
 
 test('a sandbox keeps a saved sign-in under a key in its own folder and leaves Keychain alone', async () => {
   const { browser, page } = await attach()
   const site = `e2e-${Date.now()}.example.com`
-  const { name } = sandbox()
+  const { home, name } = sandbox()
   const row = page.getByText(site, { exact: true })
   try {
     await page.reload()
@@ -21,7 +19,7 @@ test('a sandbox keeps a saved sign-in under a key in its own folder and leaves K
     await page.getByRole('button', { name: 'Save sign-in' }).click()
     await expect(row).toBeVisible()
 
-    const key = join(homedir(), SANDBOX_PREFIX + name, 'vault.key')
+    const key = join(home, 'vault.key')
     expect(existsSync(key)).toBe(true)
     if (process.platform !== 'win32') expect(statSync(key).mode & 0o777).toBe(0o600)
     if (process.platform === 'darwin') {

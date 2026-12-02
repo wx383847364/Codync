@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { api, attach, sandbox, setPref, steerBot, typeMessage } from './sandbox.ts'
 
 type History = { entries: { kind: string; data: { final?: boolean; text?: string; mentions?: { botId: string; start: number; end: number }[] } }[] }
@@ -398,7 +398,7 @@ test('relay compacts bounded background past fixed limits while preserving origi
     await page.locator('.roster-row', { hasText: name }).click()
     await api(page, 'send', { botId: group, text: original })
     await expect.poll(async () => (await api<History>(page, 'history', { botId: group })).entries.filter((e) => e.kind === 'agent' && e.data.final === true).length, { timeout: 25_000 }).toBe(25)
-    const db = new DatabaseSync(join(homedir(), `.codync-dev-${sandbox().name}`, 'codync.db'), { readOnly: true })
+    const db = new DatabaseSync(join(sandbox().home, 'codync.db'), { readOnly: true })
     try {
       const rows = db.prepare('SELECT round,chain_depth,status FROM deliveries WHERE room_id=? ORDER BY room_seq').all(group)
       expect(rows).toHaveLength(25)
@@ -697,7 +697,7 @@ test('a source group exposes storage failure and retries the affected member sav
   const groupName = `Save room ${suffix}`
   const workspace = join(tmpdir(), `codync-mentions-save-${suffix}`)
   mkdirSync(workspace, { recursive: true })
-  const database = new DatabaseSync(join(homedir(), `.codync-dev-${sandbox().name}`, 'codync.db'))
+  const database = new DatabaseSync(join(sandbox().home, 'codync.db'))
   let member: string | undefined
   let group: string | undefined
   try {

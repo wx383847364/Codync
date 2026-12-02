@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { api, attach, sandbox, typeMessage } from './sandbox.ts'
@@ -67,7 +67,7 @@ test('a bot receives a long reply and queries or batches its evidence', async ()
 test('duplicate bot opens an independent chat with the original settings', async () => {
   const { browser, page } = await attach()
   const botIds: string[] = []
-  const data = join(homedir(), `.codync-dev-${sandbox().name}`)
+  const data = sandbox().home
   const name = `Duplicate bot ${Date.now()}`
   const description = 'Review changes for the project.'
   const agent = resolve(__dirname, '../../../host/tests/fixtures/team_agent.py')

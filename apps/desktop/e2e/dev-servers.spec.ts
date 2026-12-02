@@ -1,8 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { mkdirSync, rmSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { SANDBOX_PREFIX } from '../src/shared/dev-sandbox.ts'
 import { api, attach, sandbox } from './sandbox.ts'
 
 /** A port nothing listens on yet, below the range the system picks from. */
@@ -103,7 +101,7 @@ test("a log that can't be read says why, and a missing one reads as no output", 
     await expect(row).toContainText('Stopped')
 
     // A folder in its place: reading it fails on every system, unlike file permissions.
-    const log = join(homedir(), SANDBOX_PREFIX + sandbox().name, 'dev-servers', `${id}.log`)
+    const log = join(sandbox().home, 'dev-servers', `${id}.log`)
     rmSync(log)
     mkdirSync(log)
     await pick(page, row, 'Logs')

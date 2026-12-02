@@ -21,15 +21,31 @@ Xcode configurations separate environment from optimization: `Debug` and `Releas
 
 ## Worktree sandboxes
 
+From the main checkout, create a task and print its path and branch:
+
+```sh
+node tools/task-worktree.mjs start <task>
+```
+
+Choose a lowercase task name such as `desktop-reconnect`. The command fetches `origin/dev` and creates `codex/<task>` in `../codync-tasks/<task>/worktree` (on this Mac, `~/work/Tool/codync-tasks/<task>/worktree`). By default its sandbox lives beside it in `<task>/sandbox/<task>`. Explicit sandbox names within managed tasks are prefixed with the task name. A new sandbox launched from the main checkout with `--sandbox`, or from an existing worktree outside the task root, lives in `../codync-tasks/.sandboxes/<name>`. Existing sandboxes with a `~/.codync-dev-<name>/sandbox.json` record keep their location so their data and pairings remain available.
+
+After the task's tests pass and the merge is pushed, run this from outside the task checkout:
+
+```sh
+node tools/task-worktree.mjs finish <task> --tested
+```
+
+If the task is already merged into local `dev`, add `--push` to push that merge to `origin/dev` in the same command. The command verifies the merge against a fresh fetch of `origin/dev`, stops the task's Dev launcher, and cleans the worktree, local branch and matching sandboxes together. A release task adds `--release` after installed-app acceptance to require the same verification against `origin/main`. Pass `--merged-commit <commit>` for a squash whose result tree exactly matches the task merge. Keep acceptance evidence in the task directory beside the worktree, or elsewhere outside the worktree. Changed or untracked files and unknown ignored files block removal. A failed cleanup keeps enough state to retry the same command. If the cleanup process is interrupted and leaves `.finishing` behind, check its recorded PID before removing the lock and retrying. If the main checkout predates these tools and the local `git codync-task` alias is installed, use `git codync-task start <task>` and `git codync-task finish <task> --tested` from that checkout.
+
 `npm run dev` decides by checkout. The main checkout (its `.git` is a folder) runs the default Codync Dev: the launchd/systemd host on 19223 and `~/.codync-dev`, the one a physical iPhone pairs with. A linked worktree (its `.git` is a file) runs a sandbox beside it, so any number of worktrees and agents test at once:
 
-- Host data in `~/.codync-dev-<worktree folder>`, which also holds the app's session, account and single-instance lock (`desktop/`). The window and menu bar read `Codync Dev (<name>)`.
+- Host data in the sandbox directory, which also holds the app's session, account and single-instance lock (`desktop/`). The window and menu bar read `Codync Dev (<name>)`.
 - A port from 19300–19399, picked free on the first run and kept in that folder's `sandbox.json`, so a paired simulator stays paired.
 - A host built from the worktree's own code (`node tools/native-host.mjs dev`; on Linux `cargo build`, honoring `CARGO_TARGET_DIR`; or `CODYNC_HOST_BIN`), started and stopped with the app, logging to `host.log`. No launchd/systemd service, and the dev cloud is off.
 - Nothing in the system's credential store, so a sandbox never prompts and leaves nothing behind when its folder goes. The host runs with `CODYNC_VAULT=folder` (its key is `vault.key` beside the data; production builds ignore the switch, and end-to-end test hosts use it too) and the app with Chromium's `use-mock-keychain` (macOS) and `password-store=basic` (Linux; Windows keeps its key in the sandbox). Only file permissions protect these, so keep real tokens out of a sandbox and test them on the default Codync Dev. A sandbox made before this switch, or given a copy of a host's database, keeps using that Keychain key while it exists, so a copied database's secrets stay readable; deleting it or `--prune` leaves any item of its own in Keychain, and nothing cleans it up. On its first start after the switch, its app signs in again (on its own with a test account) and gets a new device key.
 - The run prints the commands that pair a phone or simulator (`codync-host pair`), create the sandbox's iPhone simulator and open the terminal UI against the sandbox.
 
-Flags go after `npm run dev --`: `--shared` takes the default Codync Dev from a worktree (quit the main checkout's first); `--sandbox` runs a sandbox from the main checkout, for a second session on `dev`; `--name <name>` runs the sandbox of that name, for another copy of the same checkout; `--cloud` lets the sandbox host use the dev cloud (each sandbox then shows as another computer); `--cdp` opens the DevTools protocol on the sandbox port + 10000; `--list` shows every sandbox; `--prune` deletes the ones whose worktree is gone (and their Clerk test accounts and iPhone simulators), so run it after removing worktrees.
+Flags go after `npm run dev --`: `--shared` takes the default Codync Dev from a worktree (quit the main checkout's first); `--sandbox` runs a sandbox from the main checkout, for a second session on `dev`; `--name <name>` runs the sandbox of that name, for another copy of the same checkout; `--cloud` lets the sandbox host use the dev cloud (each sandbox then shows as another computer); `--cdp` opens the DevTools protocol on the sandbox port + 10000; `--list` shows every sandbox; `--prune` deletes stopped sandboxes whose worktree is gone, and attempts to clean up their Clerk development test accounts and iPhone simulators when the required credentials and tools are available.
 
 A sandbox starts past onboarding (welcome and computer-access setup, only where the window hasn't chosen yet); `--onboarding` clears those two settings once per start, so the flow comes back (a signed-in sandbox passes the welcome screen by itself and lands on computer-access setup). With `CODYNC_CLERK_SECRET_KEY` (the Clerk **development** instance's `sk_test_...` key) in the git-ignored `.env.development` at the main checkout's root (copy `.env.development.example`) (every worktree reads that one file) or the environment, it also signs in its own Clerk test account `sandbox-<name>+clerk_test@example.com`: `tools/dev-account.mjs` finds or creates that user through the Backend API and mints a one-time sign-in token, which `account.ts` trades for a session (`ticket` strategy, unpackaged Dev runs only). The token is minted at every start and used only while the sandbox has no active session; the app also requires a `pk_test_` publishable key, and the key never reaches the host or the agents. Keys that aren't `sk_test_` are refused. Without a key a sandbox starts signed out; it never borrows Codync Dev's login.
 

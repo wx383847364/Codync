@@ -1,10 +1,9 @@
 import { test, expect } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { SANDBOX_PREFIX } from '../src/shared/dev-sandbox.ts'
 import { api, attach, sandbox, typeMessage } from './sandbox.ts'
 
 type Bot = { id: string; name: string; rev: number }
@@ -16,7 +15,7 @@ test('the original ordinary and stage assignment cards receive local results and
   test.setTimeout(60_000)
   const { browser, page } = await attach()
   const root = mkdtempSync(join(tmpdir(), 'codync-local-task-e2e-'))
-  const registry = join(homedir(), SANDBOX_PREFIX + sandbox().name, 'local-tasks.json')
+  const registry = join(sandbox().home, 'local-tasks.json')
   const previous = existsSync(registry) ? readFileSync(registry, 'utf8') : undefined
   const python = execFileSync(process.platform === 'win32' ? 'python' : 'python3',
     ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).trim()
@@ -142,7 +141,7 @@ test('Host tasks use the slash menu and exact aliases without prompting a new bo
   test.setTimeout(180_000)
   const { browser, page } = await attach()
   const root = mkdtempSync(join(tmpdir(), 'codync-direct-task-e2e-'))
-  const registry = join(homedir(), SANDBOX_PREFIX + sandbox().name, 'local-tasks.json')
+  const registry = join(sandbox().home, 'local-tasks.json')
   const previous = existsSync(registry) ? readFileSync(registry, 'utf8') : undefined
   const python = execFileSync(process.platform === 'win32' ? 'python' : 'python3',
     ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).trim()

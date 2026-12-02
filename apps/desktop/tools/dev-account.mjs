@@ -11,9 +11,10 @@ import { devClerkSecretKey } from '../src/shared/dev-sandbox.ts'
 
 const API = 'https://api.clerk.com/v1'
 
-export function secretKey() {
+/** 从主检出的开发配置查找测试密钥，也支持从独立收尾进程指定仓库。 */
+export function secretKey(repo) {
   // A linked worktree's git common dir is the main checkout's `.git`, so its parent holds the shared `.env.development`.
-  const here = dirname(fileURLToPath(import.meta.url))
+  const here = repo ?? dirname(fileURLToPath(import.meta.url))
   const git = spawnSync('git', ['rev-parse', '--git-common-dir'], { cwd: here, encoding: 'utf8' })
   const file = git.status === 0 ? resolve(here, git.stdout.trim(), '..', '.env.development') : null
   return devClerkSecretKey(process.env.CODYNC_CLERK_SECRET_KEY, file && existsSync(file) ? readFileSync(file, 'utf8') : undefined)
@@ -44,9 +45,9 @@ export async function mintTicket(sandbox) {
   return { token, email }
 }
 
-/** Deletes the sandbox's test account; true when there was one. Without a secret key there is nothing to delete. */
-export async function deleteTestAccount(sandbox) {
-  const key = secretKey()
+/** 在 Clerk 开发环境清理沙盒测试账号，返回是否找到并删除账号。 */
+export async function deleteTestAccount(sandbox, repo) {
+  const key = secretKey(repo)
   const user = key && (await findUser(key, emailOf(sandbox)))
   if (!user) return false
   await clerk(key, 'DELETE', `/users/${user.id}`)

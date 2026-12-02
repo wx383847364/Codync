@@ -1,5 +1,5 @@
 // `npm run dev` in a linked worktree runs a sandbox beside the main checkout's Codync Dev: its own
-// host data (`~/.codync-dev-<name>`), port, app data and host process (tools/dev.mjs).
+// host data under codync-tasks, port, app data and host process (tools/dev.mjs).
 
 export const SANDBOX_PREFIX = '.codync-dev-'
 
