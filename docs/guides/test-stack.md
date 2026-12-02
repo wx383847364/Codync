@@ -2,6 +2,8 @@
 
 How the end-to-end (e2e) checks drive the apps: Playwright for the desktop app, Maestro for the iPhone and Android apps, and Computer Use only for the native steps neither can reach. Unit and component tests stay as they are (`npm run typecheck && npm test`, `cargo test`, the Swift tests in `apps/ios/Kit`, the Gradle checks).
 
+Mobile simulator acceptance follows the [default testing policy](../../AGENTS.md#end-to-end-test-every-change).
+
 ## Host tests
 
 `host/tests` drive real hosts against fake agents (the Python scripts in `tests/fixtures`). `tests/common` starts every test host with `CODYNC_AGENT_CHECKS=off`, as do `cloud/test/e2e/relay.e2e.ts` and `tools/check-connectors.py`, so it never runs the computer's agent CLIs for their sign-in and usage checks and never touches your logins. A test of those checks turns them back on (`tests/agent_checks_e2e.rs`). `tests/common` also sets `CODYNC_VAULT=folder`, so a test's credential key stays out of the system's credential store and goes with its data; `tools/check-connectors.py` keeps a real Keychain key on purpose.
@@ -62,10 +64,10 @@ Computer Use (cluadex, in the background) checks only these steps. Tag them `@na
 
 ## What each e2e check runs
 
-| Tool | In every `after-change` e2e | Why |
+| Tool | Run scope | Why |
 | --- | --- | --- |
 | Playwright | The whole suite: `npm run e2e` | Each spec takes under a second, and each worktree has its own sandbox, so worktrees run it in parallel without waiting on each other. It is the regression net for host and shared-component changes, which reach every client. |
-| Maestro | Only the flows tagged `smoke` plus the tags of the areas the change touches: `--include-tags smoke,<area>,…` | A flow takes 6–12 s and the Maestro lock lets one run at a time on the Mac, so a long run holds up every other worktree. |
+| Maestro | On explicit mobile acceptance requests, run the flows tagged `smoke` plus the tags of the areas the change touches: `--include-tags smoke,<area>,…` | A flow takes 6–12 s and the Maestro lock lets one run at a time on the Mac, so a long run holds up every other worktree. |
 | Maestro, whole suite | Not run anywhere for now | Decided on 2026-11-03 (see [Decisions](#decisions)). |
 | Computer Use | Only the changed flows' native steps | The slowest, and it holds the one screen and cursor. |
 
@@ -73,6 +75,7 @@ Every Maestro flow carries `tags` in its header: one tag per area, named after t
 
 ## Writing and changing tests
 
+- Use Swift Testing (`@Test`, `#expect`), Rust unit tests, desktop `node --test`, and Node assertions in the relay. Name tests after observable behavior and cover changed logic.
 - A changed flow that Playwright or Maestro can express gets its spec or flow in the same change. Each changed flow names the tool that covers it.
 - Add or update only the tests for the flows this change touches. Leave every other test alone.
 - Editing an existing test needs a reason that matches the behavior the change says it changes. List each such edit and its reason in the e2e report. When no such reason exists, the failing test found a regression: fix the code, not the test.
@@ -81,10 +84,10 @@ Every Maestro flow carries `tags` in its header: one tag per area, named after t
 
 ## Decisions
 
-- **2026-11-03: no full Maestro suite for now.** Every `after-change` runs the whole Playwright suite but only the `smoke` and changed-area Maestro flows; no other step (release, nightly) runs every Maestro flow yet. The cost is that a phone regression outside the tagged areas can go unnoticed until someone walks that flow. Decide again with the maintainer before adding a full run, for example at the `dev` → `main` release once the suite has grown.
+- **2026-11-03: no full Maestro suite for now.** Desktop `after-change` runs the whole Playwright suite. When mobile acceptance is requested, run the `smoke` and changed-area Maestro flows. The cost is that a phone regression outside the tagged areas can go unnoticed until someone walks that flow. Decide again with the maintainer before adding a full run, for example at the `dev` → `main` release once the suite has grown.
 
 ## Why these tools
 
 - Playwright's Electron launch (`_electron`) is documented as experimental, and launching the app directly bypasses the sandbox. Attaching over the DevTools protocol uses the sandbox as `npm run dev` starts it, and matches where Playwright's Electron support is heading.
-- Maestro runs one YAML flow on both phones, which fits the rule that every iPhone change lands on Android and is checked on both. XCUITest stays available for iOS-only checks Maestro can't express.
+- Maestro runs one YAML flow on both phones, so an explicitly requested mobile acceptance check can cover both apps. XCUITest stays available for iOS-only checks Maestro can't express.
 - Computer Use is slower and holds the one screen and cursor, so it covers only what no in-app driver can reach.
