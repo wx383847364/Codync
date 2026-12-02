@@ -94,6 +94,13 @@ final class ScreenHelper {
             return [String: Any]()
         case "focusedField":
             return try AXTree.focusedField(pid: (p["pid"] as? NSNumber).map { pid_t($0.int32Value) })
+        case "submitCodexTest":
+            guard let prompt = p["prompt"] as? String, let folder = p["folder"] as? String,
+                  let activePath = p["activePath"] as? String else {
+                throw HelperError("The visual test draft or working folder is missing.")
+            }
+            try await AXTree.submitCodexTest(prompt: prompt, folder: folder, activePath: activePath)
+            return [String: Any]()
         case "driver":
             guard CGPreflightScreenCaptureAccess(), AXIsProcessTrusted() else {
                 throw HelperError("Set up Computer access in Codync → Settings on this computer first.")

@@ -38,9 +38,9 @@ pub(super) fn tool() -> Value {
 
 /// 获取可信归属。写入时还会核对投递，避免取消后的响应误入另一群。
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-struct Scope {
-    room: Option<String>,
-    generation: u64,
+pub(crate) struct Scope {
+    pub(crate) room: Option<String>,
+    pub(crate) generation: u64,
 }
 
 /// 将代理进程持有的身份绑定到宿主，不采信模型提供的 bot 或群标识。
@@ -327,7 +327,7 @@ pub(crate) fn purge(ids: &[String]) -> Result<()> {
 }
 
 /// 获取当前可信执行回合。持久暂停先于代理取消，已经暂停的投递无法访问缓存。
-fn current_scope(hub: &Hub, bot: &str, group: Option<&str>) -> Result<Scope> {
+pub(crate) fn current_scope(hub: &Hub, bot: &str, group: Option<&str>) -> Result<Scope> {
     use crate::chat::team::Turn;
     let (turn, generation) = hub.team.receipt_turn(bot, group)?;
     let room = if let Turn::Delivery { room, id, .. } = turn {

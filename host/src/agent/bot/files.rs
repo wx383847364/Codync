@@ -150,6 +150,46 @@ impl Actor {
         }
     }
 
+    /// 在当前 actor 内复查回合，沿现有消息与附件格式分别发布结论和截图。
+    #[cfg(target_os = "macos")]
+    pub(super) fn publish_visual_test(
+        &mut self,
+        group: Option<&str>,
+        generation: u64,
+        text: String,
+        mut screenshot: Option<Snapshot>,
+    ) -> Result<()> {
+        let scope = crate::mcp::receipts::current_scope(&self.hub, &self.cfg.id, group)?;
+        ensure!(scope.generation == generation, "the originating visual test turn has ended");
+        let turn = self.can_send_file()?;
+        self.publish_file_message(turn, text.clone(), None)?;
+        if let Some(snapshot) = &mut screenshot {
+            // 现有客户端用文件卡片替代附件条目的正文，必须单独保留用户可见的结论。
+            let label = format!("{} ({} bytes)", snapshot.meta.name, snapshot.meta.size);
+            self.publish_file_message(turn, label, Some(snapshot))?;
+            self.files.summary = Some(text);
+        }
+        Ok(())
+    }
+
+    /// 普通文件和视觉测试复用同一条回合发布路径；调用方先完成来源校验。
+    fn publish_file_message(&mut self, turn: i64, text: String, snapshot: Option<&mut Snapshot>) -> Result<()> {
+        self.close_seg_for_work();
+        let files: Vec<_> = snapshot.iter().map(|snapshot| &snapshot.meta).collect();
+        let data = json!({"text":text,"final":true,"files":files,"author":self.cfg.id});
+        if let Some(active) = &self.active_delivery {
+            self.hub.publish_delivery_file(&active.delivery.id, &self.cfg.id, &self.lane, turn, &data)?;
+        } else {
+            self.add(EntryKind::Agent, turn, data).ok_or_else(|| anyhow!("couldn't save the file message"))?;
+        }
+        if let Some(snapshot) = snapshot {
+            snapshot.commit();
+        }
+        self.files.summary = Some(text);
+        self.set_activity("Working…");
+        Ok(())
+    }
+
     /// Artifact 卡片继续仅限自己的聊天，不随群文件分享扩大权限。
     pub(super) fn post_artifact(&mut self, data: Value) -> Result<String> {
         ensure!(self.active_delivery.is_none(), "artifact cards are only available in the bot's own chat");
@@ -185,17 +225,7 @@ impl Actor {
             ensure!(self.hub.store.bot(&self.cfg.id)?.is_some_and(|bot| !bot.deleted), "bot was deleted");
             let mut snapshot = completed.result?;
             let text = format!("{} ({} bytes)", snapshot.meta.name, snapshot.meta.size);
-            self.close_seg_for_work();
-            let data = json!({"text": text, "final": true, "files": [snapshot.meta], "author": self.cfg.id});
-            if let Some(id) = &completed.delivery_id {
-                self.hub.publish_delivery_file(id, &self.cfg.id, &completed.lane, turn, &data)?;
-            } else {
-                self.add(EntryKind::Agent, turn, data).ok_or_else(|| anyhow!("couldn't save the file message"))?;
-            }
-            snapshot.commit();
-            self.files.summary = Some(text);
-            self.set_activity("Working…");
-            Ok(())
+            self.publish_file_message(turn, text, Some(&mut snapshot))
         })();
         self.file_share_event(
             &completed.lane.chat,

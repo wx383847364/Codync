@@ -129,6 +129,13 @@ impl Actor {
                 let _ = reply.send(self.react(&emoji, to.as_deref()));
             }
             Cmd::SendFile { path, name, cancelled, reply, .. } => self.begin_file(path, name, cancelled, reply),
+            #[cfg(target_os = "macos")]
+            Cmd::VisualTestResult { group_session, generation, text, screenshot, reply } => {
+                if !reply.is_closed() {
+                    let result = self.publish_visual_test(group_session.as_deref(), generation, text, screenshot);
+                    let _ = reply.send(result);
+                }
+            }
             Cmd::PostArtifact { data, reply, .. } => {
                 let _ = reply.send(self.post_artifact(data));
             }

@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 const TYPE_LOGIN: &str = "type_login";
+pub const VISUAL_TEST: &str = "run_visual_test";
 
 /// What runs the tools on this computer.
 #[derive(Clone, Copy)]
@@ -39,9 +40,13 @@ impl Screen {
         cfg!(windows) || self.enabled()
     }
 
-    /// Marks `bot` as the one using the computer. Returns whether that's news.
+    /// 登记屏幕占用；App 视觉测试执行期间阻止 Codync driver 输入。
     fn claim(&self, bot: &str, read_only: bool) -> Result<bool> {
         let mut c = self.control.locked();
+        #[cfg(target_os = "macos")]
+        if c.codex_visual.is_some() {
+            bail!("The Codex App is running a visual test on this computer.");
+        }
         if c.user && !read_only {
             bail!(
                 "The user has taken over the screen from their phone. Wait until they hand it back, or ask them what to do."
@@ -58,8 +63,16 @@ impl Screen {
     }
 }
 
-/// The `computer` MCP tools on this computer.
-pub async fn computer_tools(hub: &Arc<Hub>) -> Value {
+/// 查当前生效的 Agent；Bot 切到后备 Agent 时按实际执行方选择工具。
+#[cfg(target_os = "macos")]
+fn is_codex(hub: &Hub, cfg: &crate::store::BotConfig) -> bool {
+    hub.runtime(&cfg.id).agent_step.map_or(cfg.backend == "codex", |step| step.agent == "codex")
+}
+
+/// 按实际运行的 Agent 补充视觉测试工具，保留常规桌面操作。
+pub async fn computer_tools(hub: &Arc<Hub>, bot: Option<&str>) -> Value {
+    #[cfg(not(target_os = "macos"))]
+    let _ = bot;
     let screen = &hub.screen;
     let mut tools = match backend() {
         Backend::Driver => cua::tools(screen).await,
@@ -69,14 +82,24 @@ pub async fn computer_tools(hub: &Arc<Hub>) -> Value {
     if cfg!(not(windows)) {
         tools.push(type_login_tool());
     }
+    #[cfg(target_os = "macos")]
+    if bot.and_then(|id| hub.store.bot(id).ok().flatten()).is_some_and(|row| is_codex(hub, &row.config)) {
+        tools.push(super::codex_visual::tool());
+    }
     json!({"tools": tools})
 }
 
-/// Runs one `computer` tool for `bot`: `{content, isError?}` for the agent.
-pub async fn computer(hub: &Arc<Hub>, bot: &str, name: &str, args: Value) -> Result<Value> {
+/// 运行与当前 Bot 绑定的工具；安装检查失败时不降级。
+pub async fn computer(hub: &Arc<Hub>, bot: &str, name: &str, group: Option<&str>, args: Value) -> Result<Value> {
     let row = hub.store.bot(bot)?.filter(|r| !r.deleted).ok_or_else(|| anyhow!("unknown bot"))?;
     if !row.config.computer {
         bail!("Computer use is turned off for this bot.");
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = group;
+    #[cfg(target_os = "macos")]
+    if name == VISUAL_TEST && is_codex(hub, &row.config) {
+        return Ok(super::codex_visual::run(hub, &row.config, group, &args).await);
     }
     let screen = &hub.screen;
     if !screen.computer_use() {

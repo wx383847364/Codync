@@ -49,7 +49,9 @@ const INSTRUCTIONS: &str = "Operate this computer's apps like a person would, in
 find the window (list_windows, list_apps, launch_app), look at it (get_window_state: its controls and a screenshot), \
 act on a control by its element_token, then look again. Use pixel coordinates only for what has no control. \
 Never type a password yourself: use type_login with a saved login (request_login asks the user for one). \
-Don't approve payments: ask the user to do that from their phone.";
+Don't approve payments: ask the user to do that from their phone. \
+When run_visual_test is listed, give it the whole visual test in one call. Report its verdict and any blocker. \
+Use Codync's direct computer tools for visual tests only if run_visual_test returns fallback, or that tool is not listed.";
 
 /// Serves MCP on stdio until the agent closes it.
 /// 读取会话工具桥的群身份并在每个 HTTP 请求中带上。
@@ -135,7 +137,7 @@ pub async fn serve(bot: String, port: u16, server: Server) -> Result<()> {
                 })),
                 "ping" => Ok(json!({})),
                 "tools/list" => Ok(match server {
-                    Server::Computer => computer_tools(port, &token).await,
+                    Server::Computer => computer_tools(port, &token, &bot).await,
                     _ => json!({"tools": available_tools}),
                 }),
                 "tools/call" => {
@@ -169,12 +171,12 @@ pub async fn serve(bot: String, port: u16, server: Server) -> Result<()> {
     Ok(())
 }
 
-/// The `computer` tools the host offers; none when it can't be reached.
-async fn computer_tools(port: u16, token: &str) -> Value {
+/// 用桥环境的 Bot 身份获取工具列表，无法访问 Host 时返回空列表。
+async fn computer_tools(port: u16, token: &str, bot: &str) -> Value {
     let res = crate::http()
         .post(format!("http://127.0.0.1:{port}/api/computerTools"))
         .bearer_auth(token)
-        .json(&json!({}))
+        .json(&json!({"botId":bot}))
         .timeout(Duration::from_secs(30))
         .send()
         .await;
@@ -196,6 +198,7 @@ async fn call(port: u16, token: &str, bot: &str, group_session: Option<&str>, pa
     let (method, timeout) = match server {
         Server::Connectors => ("connectorCall", Duration::from_secs(90)),
         Server::Routines => ("routineCall", Duration::from_secs(30)),
+        Server::Computer if params["name"] == crate::screen::VISUAL_TEST => ("computerCall", Duration::from_secs(290)),
         Server::Computer => ("computerCall", Duration::from_mins(1)),
         // Starting a dev server may wait on an approval card, then for its port.
         Server::Chat if params["name"] == crate::dev_servers::START => {
