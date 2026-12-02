@@ -1,27 +1,23 @@
 import { chromium, type Browser, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
-import { SANDBOX_PREFIX, sandboxName } from '../src/shared/dev-sandbox.ts'
+import { join, resolve } from 'node:path'
+import { repositoryPaths, sandboxLocation } from '../tools/sandbox-paths.ts'
 import type { CodyncBridge, HostSnapshot } from '../src/shared/ipc.ts'
 
 // Playwright loads specs as CommonJS here (the package has no "type": "module").
 const root = resolve(__dirname, '../../..')
+const { tasks } = repositoryPaths(root)
 // A scripted agent whose turn waits until a steered message joins it (host/tests/fixtures/steer_agent.py).
 const steerAgent = join(root, 'host/tests/fixtures/steer_agent.py')
 
-/** This worktree's sandbox: its name, host port and DevTools port (`npm run dev -- --cdp` opens port + 10000). */
+/** 读取当前工作树沙盒的目录和端口，供 Playwright 连接应用和检查数据。 */
 export function sandbox() {
-  const name = sandboxName(basename(root))
-  const record = join(homedir(), SANDBOX_PREFIX + name, 'sandbox.json')
-  let port: number
-  try {
-    port = (JSON.parse(readFileSync(record, 'utf8')) as { port: number }).port
-  } catch {
+  const { name, home, record } = sandboxLocation(root, undefined, tasks)
+  if (record?.worktree !== root) {
     throw new Error(`No sandbox for ${root}: run \`npm run dev -- --cdp\` in apps/desktop first.`)
   }
-  return { name, port, cdp: port + 10000 }
+  const { port } = record
+  return { name, home, port, cdp: port + 10000 }
 }
 
 /** Freezes the sandbox host, still connected and answering nothing, until the function it returns. Not on Windows. */

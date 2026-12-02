@@ -2,7 +2,7 @@
 # can be taken back, and the rest goes when the computer is back (held-message-delivered.yaml). Pair the phone first
 # (signed-out-pairing.yaml) with a sandbox in no account (`npm run dev`, without `--cloud`), and keep the app open. With
 # the sandbox running, make a bot the phone then shows:
-#   curl -H "Authorization: Bearer $(cat ~/.codync-dev-<sandbox name>/token)" -H 'Content-Type: application/json' \
+#   curl -H "Authorization: Bearer $(cat <sandbox data path printed by npm run dev>/token)" -H 'Content-Type: application/json' \
 #     -d '{"name":"Held check","backend":"custom","command":"python3 -X utf8 -u '"$PWD"'/host/tests/fixtures/steer_agent.py plain 1","connectors":[],"skills":[],"notify":false}' \
 #     http://127.0.0.1:<sandbox port>/api/createBot
 # Stop the sandbox, and only then:

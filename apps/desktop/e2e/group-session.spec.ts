@@ -1,6 +1,6 @@
 import { test, expect, type Locator } from '@playwright/test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { api, attach, openGeneralSettings, sandbox, typeMessage } from './sandbox.ts'
@@ -61,7 +61,7 @@ test('legacy creation keeps its own member sessions across numbered groups', asy
       const id = (await selected.getAttribute('data-roster-row'))!.split('/').at(-1)!
       groups.push(id)
       // 核对 Host 已保存的成员顺序，名单头像可能只展示前几个成员。
-      const db = new DatabaseSync(join(homedir(), `.codync-dev-${sandbox().name}`, 'codync.db'), { readOnly: true })
+      const db = new DatabaseSync(join(sandbox().home, 'codync.db'), { readOnly: true })
       try {
         const row = db.prepare('SELECT config FROM bots WHERE id = ?').get(id)
         expect(JSON.parse(row!.config as string).members).toEqual(members)
@@ -165,7 +165,7 @@ test('the group picker searches, adds, and clears the lead in a fresh session', 
     await expect(page.locator('.composer textarea')).toHaveAttribute('placeholder', 'Ask everyone · @ to ask one bot')
     await expect(page.locator('.intro-card')).toContainText(backup.name)
     await expect(page.locator('.intro-card')).not.toContainText(lead.name)
-    const db = new DatabaseSync(join(homedir(), `.codync-dev-${sandbox().name}`, 'codync.db'), { readOnly: true })
+    const db = new DatabaseSync(join(sandbox().home, 'codync.db'), { readOnly: true })
     try {
       const row = db.prepare('SELECT config FROM bots WHERE id = ?').get(ids[0]!)
       const isolated = JSON.parse(row!.config as string) as { members: string[]; stage?: unknown }
@@ -216,7 +216,7 @@ test('stage opens with fresh roles, saves a versioned handoff and closes indepen
     await page.getByRole('button', { name: /Group lead/ }).click()
     await page.getByRole('listbox', { name: /Group lead/ }).getByRole('option', { name: lead.name, exact: true }).click()
     // 模拟负责人在另一窗口被标记为已读。同步版本变化，角色配置不变。
-    const rosterDb = new DatabaseSync(join(homedir(), `.codync-dev-${sandbox().name}`, 'codync.db'))
+    const rosterDb = new DatabaseSync(join(sandbox().home, 'codync.db'))
     try {
       const before = rosterDb.prepare('SELECT rev, config FROM bots WHERE id = ?').get(lead.id)!
       rosterDb.prepare(
@@ -248,7 +248,7 @@ test('stage opens with fresh roles, saves a versioned handoff and closes indepen
     await expect(selected.getByText(`${name} next`, { exact: true })).toBeVisible()
     const id = (await selected.getAttribute('data-roster-row'))!.split('/').at(-1)!
     ids.unshift(id)
-    const db = new DatabaseSync(join(homedir(), `.codync-dev-${sandbox().name}`, 'codync.db'), { readOnly: true })
+    const db = new DatabaseSync(join(sandbox().home, 'codync.db'), { readOnly: true })
     try {
       // 确认负责人绑定到新实例，来源成员名单与配置保持原样。
       const get = db.prepare('SELECT config FROM bots WHERE id = ?')
@@ -311,7 +311,7 @@ test('stage opens with fresh roles, saves a versioned handoff and closes indepen
       id: lead.id, description: 'Updated coordination instructions',
     })
     expect(changed.rev).toBeGreaterThan(lead.rev)
-    const sandboxToken = readFileSync(join(homedir(), `.codync-dev-${sandbox().name}`, 'token'), 'utf8').trim()
+    const sandboxToken = readFileSync(join(sandbox().home, 'token'), 'utf8').trim()
     const conflict = await fetch(`http://127.0.0.1:${sandbox().port}/api/createStageGroup`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${sandboxToken}`, 'Content-Type': 'application/json' },

@@ -72,7 +72,7 @@ Name Swift files after their main `UpperCamelCase` type; use `snake_case.rs` and
 
 ## Several agents share `dev`
 
-- Every large feature and every bug fix must use its own branch in a separate git worktree, including implementation, builds, tests and app E2E; never do that work in the shared checkout. Use the [worktree sandbox](docs/guides/dev-app.md#worktree-sandboxes) and follow the [handoff and cleanup workflow](docs/guides/clean-code.md#after-every-change-review-e2e-cleanup).
+- Every large feature and every bug fix must use its own branch in a separate git worktree, including implementation, builds, tests and app E2E; never do that work in the shared checkout. Create it with `node tools/task-worktree.mjs start <task>`, and use the [worktree sandbox](docs/guides/dev-app.md#worktree-sandboxes) and run its [post-push cleanup](docs/guides/clean-code.md#after-every-change-review-e2e-cleanup).
 - After creating or selecting a task worktree, `cd` into it and show `pwd` and `git branch --show-current` so the user can see where the work is happening. Run subsequent task commands from that worktree; tools without a persistent working directory must explicitly set it on every call.
 - Several agents often work in this checkout on `dev` at once. Before touching files with someone else's uncommitted changes, or anything tree-wide (renames, `xcodegen`, version bump, `git stash`/`reset`/`checkout`), tell the other agents what you'll change if your tool can message them; otherwise ask the user first. Never discard, revert or reformat hunks that aren't yours.
 - Before starting work on `dev`, sync with `git pull --rebase --autostash origin dev`. Follow the shared-checkout rule above and preserve both sides of any autostash conflict.
