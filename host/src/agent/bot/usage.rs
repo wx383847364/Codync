@@ -71,6 +71,13 @@ impl Actor {
         } else if replace {
             conn.confirmed_models.remove(sid);
         }
+        #[cfg(target_os = "macos")]
+        if self.turn_session.as_deref() == Some(sid) {
+            // 运行中切模型时撤回过期的图片投递能力。
+            let confirmed = conn.confirmed_models.get(sid).map(String::as_str);
+            let images = crate::agent::acp::codebuddy::verified_visual_model(conn.verified_mcp_images, confirmed);
+            self.hub.set_runtime(&self.cfg.id, |runtime| runtime.visual_model_images = images);
+        }
         let Some(slot) = conn.session_slots.get(sid) else { return };
         let name = model.and_then(|id| {
             options["_codyncSelectedModelName"]
@@ -108,6 +115,16 @@ impl Actor {
             Ok(false) => {}
             Err(error) => tracing::warn!(%error, "could not persist confirmed session options"),
         }
+    }
+
+    /// 在提示发给执行器前保存当前会话实报的能力，防止后备执行器继承旧值。
+    #[cfg(target_os = "macos")]
+    pub(super) fn prepare_visual_image_delivery(&self, sid: &str) {
+        let images = self.conn.as_ref().is_some_and(|conn| {
+            let model = conn.confirmed_models.get(sid).map(String::as_str);
+            crate::agent::acp::codebuddy::verified_visual_model(conn.verified_mcp_images, model)
+        });
+        self.hub.set_runtime(&self.cfg.id, |runtime| runtime.visual_model_images = images);
     }
 
     /// 只累计已发生的观测事件，写入失败不改变任务本身的执行。

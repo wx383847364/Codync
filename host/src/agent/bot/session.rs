@@ -188,6 +188,7 @@ impl Actor {
     }
 
     /// 按已选方式启动代理；新阶段的托管目录在实际运行前按已提交的身份建立。
+    /// 启动选定的 ACP 执行器，并为验收保存经过确认的图片投递能力。
     async fn start_candidate(
         &self,
         candidate: Candidate,
@@ -198,7 +199,18 @@ impl Actor {
         if crate::agent::workspace::is_managed(&self.cfg) {
             tokio::fs::create_dir_all(&self.cfg.cwd).await.context("creating bot workspace")?;
         }
-        let mut command = [candidate.resolve(progress).await?.acp()];
+        let candidate = candidate.resolve(progress).await?;
+        #[cfg(target_os = "macos")]
+        let verified_images = self.cfg.computer
+            && acp::codebuddy::verified_visual_adapter(
+                &self.cfg.backend,
+                self.cfg.command.as_ref().is_some_and(|command| !command.trim().is_empty()),
+                &candidate,
+                &self.cfg.cwd,
+                env,
+            )
+            .await;
+        let mut command = [candidate.acp()];
         self.hub.set_runtime(&self.id(), |r| r.activity = "Starting agent…".into());
         let mut env = env.to_vec();
         own_memory::apply(&self.cfg, &mut env, &mut command).await;
@@ -211,6 +223,10 @@ impl Actor {
             tracing::info!(command = command[0].as_str(), error = format!("{e:#}"), "agent failed to start");
         })?;
         conn.backend.clone_from(&self.cfg.backend);
+        #[cfg(target_os = "macos")]
+        {
+            conn.verified_mcp_images = verified_images;
+        }
         self.hub.dev_servers.agent_started(&self.cfg.id, &conn.acp, &self.cfg.backend, &command[0]);
         Ok(conn)
     }

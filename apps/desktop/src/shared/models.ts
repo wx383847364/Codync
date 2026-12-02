@@ -623,6 +623,7 @@ export interface Hello {
   groupMemberActivity?: boolean
   /** 主机能按附件身份校验原图尺寸，不包含正文路径读取能力。 */
   fileImageInfo?: boolean
+  browserPreviews?: boolean
   workspaceFileSearch?: boolean
   groupLocalTasks?: boolean
   iconsRevision?: number

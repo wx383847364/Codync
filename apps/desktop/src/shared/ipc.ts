@@ -172,6 +172,10 @@ export interface CodyncBridge {
     /** SSE on a loopback host: each `data:` line, then `onEnd` (with an error when it failed). */
     stream(url: string, token: string, onData: (line: string) => void, onEnd: (error: CallError | null) => void): () => void
   }
+  browserPreview: {
+    /** 获取当前原聊天的预览页帧，不持久化。 */
+    frame(chatId: string, previewId: string): Promise<string | null>
+  }
   account: {
     state(): Promise<AccountState>
     onChange(cb: (s: AccountState) => void): () => void

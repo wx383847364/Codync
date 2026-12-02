@@ -66,6 +66,7 @@ pub struct Runtime {
     pub fast_mode: crate::agent::config::FastModeSupport,
     /// `CodeBuddy` 会话确认快速模式时的工作区、模型及启动命令。
     pub codebuddy_fast_scope: Option<(String, Option<String>, Option<String>)>,
+    pub(crate) visual_model_images: bool,
     /// The fallback the bot is on; `None` on its own agent (see `agent::fallback`).
     pub agent_step: Option<AgentStep>,
 }
@@ -128,6 +129,8 @@ pub struct Hub {
     pub cloud_synced: AtomicBool,
     pub cloud: crate::remote::cloud::Cloud,
     pub screen: Arc<Screen>,
+    pub(crate) browser_previews: crate::screen::browser_preview::BrowserPreviews,
+    pub(crate) sandbox_visual: crate::screen::sandbox_visual::Sessions,
     /// Setup terminals (installs, sign-ins).
     pub terms: Arc<crate::agent::term::Terms>,
     /// Model lists being fetched (`agentModels`).
@@ -176,6 +179,8 @@ impl Hub {
             cloud_synced: AtomicBool::new(false),
             cloud: crate::remote::cloud::Cloud::default(),
             screen,
+            browser_previews: crate::screen::browser_preview::BrowserPreviews::default(),
+            sandbox_visual: crate::screen::sandbox_visual::Sessions::default(),
             terms: Arc::default(),
             model_lists: crate::agent::auth::InFlight::default(),
             dev_servers: crate::dev_servers::DevServers::default(),
@@ -224,6 +229,7 @@ impl Hub {
             let _guard = self.emit_lock.locked();
             self.local_tasks.stop_admission();
         }
+        self.sandbox_visual.shutdown(self).await;
         self.local_tasks.shutdown().await;
         self.routines.stop().await;
         let handles: Vec<BotHandle> = self.bots.locked().drain().map(|(_, h)| h).collect();

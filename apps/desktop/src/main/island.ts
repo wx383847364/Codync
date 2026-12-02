@@ -4,6 +4,7 @@ import type { WindowCommand } from '../shared/ipc'
 import type { VoiceKey } from '../shared/voice-shortcut'
 import { hitRect, hits, notchOf, PANEL, type IslandRect, type IslandScreen, type IslandSummary, type NotchScreen } from '../shared/island'
 import { prefs } from './host-controller'
+import { backgroundSandbox } from './environment'
 
 // Every NSScreen's frame, safe-area top and the menu bar on each side of the notch. JXA reaches
 // AppKit without a helper binary; it runs when the island opens and when displays change.
@@ -14,7 +15,7 @@ const SCREENS = `ObjC.import('AppKit'); JSON.stringify($.NSScreen.screens.js.map
 }))`
 
 /** Linux on Wayland: a window can't place itself at the top of the screen or stay above others. */
-export const islandSupported = process.platform !== 'linux' || process.env.XDG_SESSION_TYPE !== 'wayland'
+export const islandSupported = !backgroundSandbox && (process.platform !== 'linux' || process.env.XDG_SESSION_TYPE !== 'wayland')
 
 /**
  * Linux (X11) only learns where the pointer is from its own windows' events, so it can't poll it
@@ -190,7 +191,9 @@ export class Island {
     }
   }
 
+  /** 只在可用的岛界面中处理全局审批键，后台沙箱不会注册或注销快捷键。 */
   private setKeys(on: boolean) {
+    if (!islandSupported) return
     for (const [accelerator, answer] of Object.entries(KEYS)) {
       if (!on) {
         globalShortcut.unregister(accelerator)

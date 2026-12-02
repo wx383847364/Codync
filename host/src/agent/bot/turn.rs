@@ -295,6 +295,8 @@ impl Actor {
             )?;
             self.starting_replies = None;
         }
+        #[cfg(target_os = "macos")]
+        self.prepare_visual_image_delivery(&sid);
         // Written before this returns, so a Stop right after is sent after the prompt.
         let answer = acp.send("session/prompt", params).await?;
         self.usage_event(crate::store::turn_usage::UsageEvent::Prompt);
@@ -325,7 +327,7 @@ impl Actor {
         Ok(())
     }
 
-    /// 保留私聊回复精确来源与群投递结果；保存故障时保留来源 lane，完成不代表验收。
+    /// 收尾时撤回视觉会话，保留私聊回复精确来源和群投递结果。
     pub(super) fn finish_turn(&mut self, done: &Done) {
         if self.turn.is_none() {
             return;
@@ -334,6 +336,8 @@ impl Actor {
             self.finish_group_compaction(done);
             return;
         }
+        // 先撤回会话，下一回合不能接续上一次验收。
+        self.hub.sandbox_visual.cancel(&self.hub, &self.cfg.id);
         // 写库失败时从仍在内存的流缓冲保留完整结果，不从可能滞后的 entry 重建。
         let delivery_text = self.active_delivery.as_ref().and_then(super::delivery::ActiveDelivery::reply_text);
         self.after_turn(done);

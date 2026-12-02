@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import type { HostSnapshot } from '../src/shared/ipc.ts'
+import type { CodyncBridge, HostSnapshot } from '../src/shared/ipc.ts'
 import { execFileSync } from 'node:child_process'
 import { attach, openGeneralSettings, sandbox } from './sandbox.ts'
 
@@ -55,6 +55,27 @@ test('the macOS sidebar title band preserves its search control', async () => {
     expect(hitsTitleBand).toBe(true)
     await header.getByRole('button', { name: 'Search', exact: true }).click()
     await expect(page.getByRole('textbox', { name: 'Search bots' })).toBeVisible()
+    await page.keyboard.press('Escape')
+  } finally {
+    await browser.close()
+  }
+})
+
+/** 验证后台源码窗口禁用全局入口，重新显示后仍可通过 Playwright 操作。 */
+test('the background sandbox keeps browser input available without global controls', async () => {
+  test.skip(process.env.CODYNC_BACKGROUND_E2E !== '1', 'requires npm run dev -- --background')
+  const { browser, page } = await attach()
+  try {
+    const capabilities = await page.evaluate(async () => {
+      const { app, island, speech } = (window as unknown as { codync: CodyncBridge }).codync
+      app.showWindow()
+      return { dock: await app.showInDock(), island: island.supported, voice: await speech.shortcut(), microphone: speech.available }
+    })
+    expect(capabilities).toEqual({ dock: false, island: false, voice: 'off', microphone: false })
+    await page.getByRole('button', { name: 'Search', exact: true }).click()
+    const search = page.getByRole('textbox', { name: 'Search bots' })
+    await search.pressSequentially('sandbox only')
+    await expect(search).toHaveValue('sandbox only')
     await page.keyboard.press('Escape')
   } finally {
     await browser.close()

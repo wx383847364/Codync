@@ -253,6 +253,8 @@ pub(crate) async fn start_agent(
         loaded: HashMap::new(),
         session_slots: HashMap::new(),
         confirmed_models: HashMap::new(),
+        #[cfg(target_os = "macos")]
+        verified_mcp_images: false,
         started: Instant::now(),
         opened_sessions: HashMap::new(),
         group_material: HashMap::new(),

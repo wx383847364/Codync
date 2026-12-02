@@ -19,18 +19,7 @@ pub(super) async fn refresh(acp: &Acp, session: &mut Value, env: &[(String, Stri
 
 /// 上游没有公开有效站点查询接口；存在覆盖时拒绝猜测，避免把账号令牌发送到错误站点。
 async fn ensure_default_environment(env: &[(String, String)], product: &Value) -> Result<()> {
-    const KEYS: &[&str] = &[
-        "CODEBUDDY_HOME",
-        "CODEBUDDY_CONFIG_DIR",
-        "WORKBUDDY_CONFIG_DIR",
-        "CODEBUDDY_BASE_URL",
-        "CODEBUDDY_INTERNET_ENVIRONMENT",
-        "CODEBUDDY_INTERNET_ENVIROMENT",
-        "ACC_PRODUCT_CONFIG",
-        "ACC_PRODUCT_CONFIG_V3",
-        "ACC_PRODUCT_CONFIG_V2",
-        "ACC_PRODUCT_CONFIG_PATH",
-    ];
+    use crate::agent::acp::codebuddy::ROUTING_ENVIRONMENT as KEYS;
     for key in KEYS {
         // CLI 同时继承进程环境及 Codync 保存的 Agent 环境。
         if std::env::var_os(key).is_some() || env.iter().any(|(name, _)| name == key) {

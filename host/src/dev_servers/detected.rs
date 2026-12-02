@@ -53,6 +53,7 @@ pub struct Detected {
 }
 
 impl Detected {
+    /// 将已检测到的服务转为客户端视图，使用与登记服务一致的环回校验。
     pub(super) fn view(&self) -> View {
         View {
             id: format!("{ID_PREFIX}{}", self.pids[0]),
@@ -64,6 +65,7 @@ impl Detected {
             started_at: None,
             exit_code: None,
             managed: false,
+            preview_available: ports::preview_address(&self.sockets).is_some(),
         }
     }
 }

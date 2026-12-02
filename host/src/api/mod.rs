@@ -51,7 +51,7 @@ pub fn error_status(e: &anyhow::Error) -> (StatusCode, String) {
     }
 }
 
-fn str_arg<'a>(b: &'a Value, k: &str) -> Result<&'a str> {
+pub(crate) fn str_arg<'a>(b: &'a Value, k: &str) -> Result<&'a str> {
     b[k].as_str().ok_or_else(|| anyhow!("`{k}` is required"))
 }
 

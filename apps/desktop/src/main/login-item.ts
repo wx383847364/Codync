@@ -1,4 +1,5 @@
 import { app } from 'electron'
+import { backgroundSandbox } from './environment'
 
 // Open at login (macOS and Windows; Electron has no login item on Linux). Windows starts the
 // login item with a flag so that launch can tell itself apart; macOS says so itself.
@@ -6,9 +7,12 @@ import { app } from 'electron'
 const LOGIN_FLAG = '--opened-at-login'
 const options = process.platform === 'win32' ? { args: [LOGIN_FLAG] } : {}
 
-export const launchAtLogin = () => app.getLoginItemSettings(options).openAtLogin
+/** 后台验收没有系统登录项，普通应用保留原设置。 */
+export const launchAtLogin = () => !backgroundSandbox && app.getLoginItemSettings(options).openAtLogin
 
+/** 只允许普通应用改变系统启动设置。 */
 export function setLaunchAtLogin(on: boolean) {
+  if (backgroundSandbox) return false
   app.setLoginItemSettings({ ...options, openAtLogin: on })
   return launchAtLogin()
 }

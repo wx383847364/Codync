@@ -76,6 +76,10 @@ const bridge: CodyncBridge = {
       }
     },
   },
+  browserPreview: {
+    // 只传已经在宿主登记的聊天和预览 ID，页面地址从主进程持有。
+    frame: (chatId, previewId) => ipcRenderer.invoke('browserPreview:frame', chatId, previewId),
+  },
   account: {
     state: () => ipcRenderer.invoke('account:state'),
     onChange: (cb) => listen('account:change', cb),

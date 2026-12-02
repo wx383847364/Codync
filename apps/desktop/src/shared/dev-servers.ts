@@ -17,6 +17,7 @@ export interface DevServer {
   startedAt: number | null
   exitCode: number | null
   managed: boolean
+  previewAvailable?: boolean
 }
 
 const STATUSES: readonly string[] = ['starting', 'running', 'stopped', 'failed'] satisfies DevServer['status'][]
@@ -103,4 +104,14 @@ export function devServerMenuRows(server: DevServer, onThisComputer: boolean): D
   if (live) rows.push('stop')
   else if (server.managed) rows.push('remove')
   return rows
+}
+
+/** Host 通过本机通道公开给原聊天的页面元数据。 */
+export interface BrowserPreview {
+  id: string
+  chatId: string
+  botId: string
+  serverId: string
+  label: string
+  ready: boolean
 }

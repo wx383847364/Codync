@@ -123,7 +123,12 @@ function menuItems(bot: Bot, server: DevServer, onThisComputer: boolean, store: 
         return { title: 'Remove', icon: 'trash', destructive: true, divider, action: () => store.devServers.act('devServerRemove', bot.id, server.id) }
     }
   }
-  return devServerMenuRows(server, onThisComputer).map((row, index) => item(row, index > 0))
+  const actions = devServerMenuRows(server, onThisComputer).map((row, index) => item(row, index > 0))
+  if (onThisComputer && store.hello?.browserPreviews && !store.mismatch && server.previewAvailable) {
+    // 原有默认打开仍走系统浏览器。此入口由 Host 再校验仓库已登记的地址。
+    actions.unshift({ title: 'Preview in Codync', icon: 'macwindow', action: () => store.devServers.openPreview(bot.id, server.id) })
+  }
+  return actions
 }
 
 function Logs({ bot, server }: { bot: Bot; server: DevServer }) {

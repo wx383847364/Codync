@@ -53,3 +53,32 @@
   min-height: 160px;
   padding: 16px;
 }
+
+.browser-preview-cards {
+  max-width: 680px;
+  margin: 0 auto 8px;
+  padding: 0 12px;
+  pointer-events: auto;
+}
+
+.browser-preview-card {
+  background: var(--panel);
+  border-radius: 12px;
+  padding: 8px 12px;
+}
+
+.browser-preview-frame {
+  display: grid;
+  place-items: center;
+  min-height: 64px;
+  background: var(--background);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.browser-preview-frame img {
+  display: block;
+  width: 100%;
+  max-height: min(32vh, 320px);
+  object-fit: contain;
+}

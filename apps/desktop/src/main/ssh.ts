@@ -1,4 +1,4 @@
-import { identity } from './environment'
+import { backgroundSandbox, identity } from './environment'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, promises as fs, readFileSync } from 'node:fs'
 import { createServer } from 'node:net'
@@ -391,8 +391,9 @@ class SSHComputers {
   }
 }
 
-/** SSH computers for every window: `ssh:*` handlers, `ssh:change` events, tunnels stopped on quit. */
+/** 注册 SSH 窗口状态和隧道管理。独立验收不会弹文件面板或恢复系统 SSH 会话。 */
 export function registerSSH(getWindows: () => BrowserWindow[]) {
+  // 将连接变化同步给仍打开的窗口。
   const ssh = new SSHComputers(join(app.getPath('userData'), 'ssh-profiles.json'), (state) => {
     for (const w of getWindows()) if (!w.isDestroyed()) w.webContents.send('ssh:change', state)
   })
@@ -403,11 +404,13 @@ export function registerSSH(getWindows: () => BrowserWindow[]) {
   ipcMain.on('ssh:disconnect', (_e, id: string) => ssh.disconnect(id))
   ipcMain.on('ssh:trustHostKey', (_e, id: string) => void ssh.trustHostKey(id))
   ipcMain.on('ssh:install', (_e, id: string) => void ssh.install(id))
+  // 保留后台窗口的协议，选择系统文件的行为返回取消。
   ipcMain.handle('ssh:chooseKey', async () => {
+    if (backgroundSandbox) return null
     const result = await dialog.showOpenDialog({ defaultPath: join(home, '.ssh'), properties: ['openFile', 'showHiddenFiles'] })
     return result.canceled ? null : (result.filePaths[0] ?? null)
   })
   // ssh children outlive the app unless stopped.
   app.on('will-quit', () => ssh.disconnectAll())
-  void ssh.connectAll()
+  if (!backgroundSandbox) void ssh.connectAll()
 }

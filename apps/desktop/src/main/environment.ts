@@ -18,6 +18,10 @@ const path = app.isPackaged
 export const buildConfig = JSON.parse(readFileSync(path, 'utf8')) as BuildConfig
 if (buildConfig.environment !== 'main' && buildConfig.environment !== 'dev') throw new Error('The app build environment is missing.')
 export const identity = environmentProfile(buildConfig.environment)
+// 仅由 macOS 源码沙箱启用。打包版和共用 Dev 的窗口沿用普通行为。
+export const backgroundSandbox = process.platform === 'darwin' && !app.isPackaged && identity.environment === 'dev' &&
+  !!process.env.CODYNC_HOME && !!process.env.CODYNC_PORT && process.env.CODYNC_SANDBOX_BACKGROUND === '1'
+if (backgroundSandbox) app.setActivationPolicy('accessory')
 
 // Before the single-instance lock, preferences, account restore or Chromium session is created.
 // A development run against its own host data (`CODYNC_HOME`, a worktree's sandbox) keeps all of

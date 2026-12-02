@@ -64,12 +64,11 @@ pub enum Cmd {
         reply: tokio::sync::oneshot::Sender<Result<()>>,
     },
     /// 外部视觉测试完成，终态和截图必须回到发起它的回合。
-    #[cfg(target_os = "macos")]
     VisualTestResult {
         group_session: Option<String>,
         generation: u64,
         text: String,
-        screenshot: Option<crate::chat::files::Snapshot>,
+        screenshots: Vec<crate::chat::files::Snapshot>,
         reply: tokio::sync::oneshot::Sender<Result<()>>,
     },
     /// An artifact the bot just published (`chat::artifacts`): its card (the entry's `data`) in the turn's chat. Answers

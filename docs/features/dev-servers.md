@@ -96,8 +96,7 @@ Additive, so no `minApp` raise: non-group bots carry `devServers`.
 
 ## UI
 
-Nothing new in the chat beyond the port itself, and no color but the danger color for a failure: the apps are black and
-white, and color comes from the bots.
+The port stays in the chat header. A same-computer desktop preview appears at the bottom of the initiating chat while it is active.
 
 - **Title:** the desktop's title pill shows `Builder :5173` in quiet text; the phones' subtitle shows `Connected · :5173`;
   the terminal's header shows it on the right. With more running it's `:5173 +2`; with no port, the server's name; none
@@ -106,6 +105,9 @@ white, and color comes from the bots.
   name and port (or `Running`, `Starting`, `Stopped`, `Failed to start`). A click opens it in the browser, or with no port
   to open (a watch build, or one that ended) its logs; the rest (copy address, logs, restart, stop, remove) is behind
   `⋯`, which on the desktop shows only when the row is hovered.
+- **Preview in Codync:** on the desktop connected directly to this computer, choose this action for a running loopback server. The view is read-only and shows the exact isolated page the Bot controls. Expand to watch, collapse to pause frames, or stop to close the preview. The dev server stays up. The existing open action still opens the system browser.
+- **Bot browser tests:** a Bot with **Use the computer** enabled provides a `devServerId` to `start_visual_test` in its originating chat. The Host resolves the address and the desktop executes each valid action. Page and resource requests stay on that server, including its HMR WebSocket. Popups, downloads, native dialogs, file choosers and device permissions are blocked. The preview can run while another application has focus. An absent desktop executor blocks the test.
+- **Status and evidence:** the chat shows when the desktop preview is available. Mobile and terminal clients show the same status, verdict and screenshot attachments using their existing chat surface. Live frames only reach an expanded card on the local desktop. Stopping or losing the executor closes the active test and keeps any captured evidence in that chat. A test that borrows an existing manual preview leaves that preview open after its normal end.
 - **Other devices:** a server listening only on its computer can't be opened from a phone, or from a desktop over SSH
   (`store === app.local`, not `isLoopback`: an SSH store is loopback through its tunnel). Its menu says so. A server on all
   interfaces opens at its first `remote` address, which this device may not reach (a Tailscale address, without Tailscale

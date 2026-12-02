@@ -128,6 +128,8 @@ pub enum Event {
     ScreenTakenOver,
     #[cfg(target_os = "macos")]
     CodexVisualTest,
+    SandboxVisualTest,
+    BrowserVisualTest,
     ConnectorInstalled,
     ConnectorsImported,
     BotsImported,
@@ -235,6 +237,8 @@ impl Event {
             Self::ScreenTakenOver => "screen_taken_over",
             #[cfg(target_os = "macos")]
             Self::CodexVisualTest => "codex_visual_test",
+            Self::SandboxVisualTest => "sandbox_visual_test",
+            Self::BrowserVisualTest => "browser_visual_test",
             Self::ConnectorInstalled => "connector_installed",
             Self::ConnectorsImported => "connectors_imported",
             Self::BotsImported => "bots_imported",

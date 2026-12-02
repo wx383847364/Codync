@@ -4,6 +4,7 @@ import { app, ipcMain, type WebContents } from 'electron'
 import { CommandTaps, DEFAULT_VOICE_SHORTCUT, VOICE_SHORTCUTS, type VoiceKey, type VoiceShortcut } from '../shared/voice-shortcut'
 import { prefs } from './host-controller'
 import { speechAvailable } from './speech'
+import { backgroundSandbox } from './environment'
 
 // Every modifier change in any app, from an NSEvent global monitor, with the seconds since the
 // last key press or click. Neither needs the Accessibility or Input Monitoring grant (other keys
@@ -53,8 +54,9 @@ export class VoiceShortcutKeys {
 
   constructor(private onKey: (key: VoiceKey) => void) {}
 
+  /** 后台沙箱不监听系统键盘，普通实例继续使用语音设置。 */
   get shortcut(): VoiceShortcut {
-    if (!speechAvailable()) return 'off'
+    if (backgroundSandbox || !speechAvailable()) return 'off'
     const saved = prefs.get('voiceShortcut')
     return VOICE_SHORTCUTS.find((s) => s.id === saved)?.id ?? DEFAULT_VOICE_SHORTCUT
   }

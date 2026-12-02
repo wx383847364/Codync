@@ -2,6 +2,7 @@ import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from 'node:c
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { app, ipcMain, type WebContents } from 'electron'
+import { backgroundSandbox } from './environment'
 import type { SpeechEvent } from '../shared/ipc'
 
 // On-device speech recognition for calls: a small Swift helper (native/speech-macos) runs
@@ -16,8 +17,8 @@ function helperPath() {
   return candidates.find((c): c is string => !!c && existsSync(c)) ?? null
 }
 
-/** Whether this build can transcribe on device. */
-export const speechAvailable = () => process.platform === 'darwin' && helperPath() !== null
+/** 后台验收不使用设备麦克风，普通实例检查本机识别助手。 */
+export const speechAvailable = () => !backgroundSandbox && process.platform === 'darwin' && helperPath() !== null
 
 let child: ChildProcessWithoutNullStreams | null = null
 let listener: WebContents | null = null
@@ -28,7 +29,9 @@ function emit(event: SpeechEvent) {
   if (listener && !listener.isDestroyed()) listener.send('speech:event', event)
 }
 
+/** 启动负责当前窗口的识别助手，后台测试始终保留用户的音频设备。 */
 function start(sender: WebContents, locale: string | null) {
+  if (backgroundSandbox) return
   stop()
   // Another window's dictation or call loses the helper, and its exit (an older generation) won't say so.
   if (listener && listener !== sender) emit({ type: 'stopped' })
