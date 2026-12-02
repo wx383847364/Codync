@@ -125,6 +125,7 @@ public enum RelativeTime {
 }
 
 public enum BackendInfo {
+    /// 主机目录未加载时使用内置名称，旧 WorkBuddy 会话仍显示原后端。
     public static func name(_ id: String) -> String {
         switch id {
         case "claude": "Claude Code"
@@ -132,6 +133,8 @@ public enum BackendInfo {
         case "opencode": "OpenCode"
         case "grok": "Grok Build"
         case "gemini": "Gemini CLI"
+        case "codebuddy": "CodeBuddy (WorkBuddy)"
+        case "workbuddy": "WorkBuddy"
         default: "Custom agent"
         }
     }

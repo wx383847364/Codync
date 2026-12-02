@@ -10,6 +10,7 @@ else a generic "Bug fixes and improvements" line. Delete old sections.
 ## 2.56.0
 
 ### zh-Hant
+- CodeBuddy 和 WorkBuddy 共用 CodeBuddy (WorkBuddy) 登入入口。
 - 隱藏群組時，專屬機器人會一起從列表收起。
 - CodeBuddy 模型不支援快速模式時，會隱藏設定開關及顯示狀態。
 - 專案列表使用樹狀結構區分群組和未入群機器人，每個機器人只顯示一次。
@@ -19,6 +20,7 @@ else a generic "Bug fixes and improvements" line. Delete old sections.
 - 群組上下文依模型的實際視窗顯示百分比，同一會話會引用先前已收到的任務原文與背景。
 
 ### en-US
+- Use CodeBuddy (WorkBuddy) as the single sign-in entry for CodeBuddy and WorkBuddy.
 - Hiding a group also hides its exclusive bots from the list.
 - CodeBuddy hides Fast mode controls and status when the current model does not support it.
 - Project sections show group chats and ungrouped bots in a tree, with one sidebar location per bot.

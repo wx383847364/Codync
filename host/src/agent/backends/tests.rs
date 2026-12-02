@@ -106,12 +106,6 @@ fn every_harness_is_unique() {
 }
 
 #[test]
-fn workbuddy_session_does_not_prove_sign_in() {
-    assert!(!session_proves_sign_in("workbuddy"));
-    assert!(session_proves_sign_in("codebuddy"));
-}
-
-#[test]
 fn workbuddy_starts_its_lite_bundle() {
     let workbuddy = harness("workbuddy").unwrap();
     assert_eq!(workbuddy.local, Some("{bin} --serve --acp"));
@@ -134,9 +128,9 @@ fn workbuddy_cli_is_not_codebuddy_code() {
     assert!(belongs_to_other("workbuddy", "/opt/homebrew/bin/codebuddy"));
 }
 
-/// 验证 `CodeBuddy` 使用查找到的 CLI 路径和电脑工具参数，且 `WorkBuddy` 不会选用该路径。
+/// 验证 `CodeBuddy` 用查找到的 CLI 保留默认工具，且 `WorkBuddy` 不会选用该路径。
 #[test]
-fn codebuddy_loads_computer_tools_directly_with_the_discovered_cli() {
+fn codebuddy_preserves_default_tools_with_the_discovered_cli() {
     let dir = TempDir::new();
     let bin = dir.0.join("CodeBuddy CLI");
     std::fs::create_dir(&bin).expect("create a CLI directory containing a space");
@@ -149,7 +143,7 @@ fn codebuddy_loads_computer_tools_directly_with_the_discovered_cli() {
         panic!("the installed CodeBuddy CLI should start first");
     };
     assert_eq!(cmd.program, program);
-    assert_eq!(cmd.args, r#"--acp --tools "default,NoDefer(mcp__computer__*)""#);
+    assert_eq!(cmd.args, "--acp");
     assert!(
         // WorkBuddy 只认自己的应用内 CLI，即使 PATH 里有 CodeBuddy。
         !launch_candidates("workbuddy").is_ok_and(|candidates| candidates.iter().any(|candidate| {
@@ -164,4 +158,14 @@ fn codebuddy_loads_computer_tools_directly_with_the_discovered_cli() {
 fn hermes_uses_native_acp() {
     let h = harness("hermes").unwrap();
     assert_eq!((h.local, h.registry, h.login), (Some("{bin} acp"), None, Some("{bin} acp --setup")));
+}
+
+/// 对所有客户端只公开统一入口，保留旧 ID 供已保存的机器人运行。
+#[test]
+fn buddy_uses_one_public_backend() {
+    let backends = list();
+    let codebuddy = backends.iter().find(|backend| backend["id"] == "codebuddy").unwrap();
+    assert_eq!(codebuddy["name"], "CodeBuddy (WorkBuddy)");
+    assert!(!backends.iter().any(|backend| backend["id"] == "workbuddy"));
+    assert!(harness("workbuddy").is_some());
 }

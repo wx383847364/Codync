@@ -589,8 +589,18 @@ internal fun messagePreview(text: String): String {
     }
 }
 
-internal fun backendName(state: AppState, id: String): String =
-    state.hello?.get("backends")?.let { it as? kotlinx.serialization.json.JsonArray }
+/** 主机目录未加载时使用内置名称，旧 WorkBuddy 机器人仍显示原后端。 */
+internal fun backendName(state: AppState?, id: String): String =
+    state?.hello?.get("backends")?.let { it as? kotlinx.serialization.json.JsonArray }
         ?.firstOrNull { (it as? kotlinx.serialization.json.JsonObject)?.get("id") == JsonPrimitive(id) }
         ?.let { ((it as kotlinx.serialization.json.JsonObject)["name"] as? JsonPrimitive)?.content }
-        ?: when (id) { "claude" -> "Claude Code"; "codex" -> "Codex"; "opencode" -> "OpenCode"; "grok" -> "Grok Build"; "gemini" -> "Gemini CLI"; else -> "Custom agent" }
+        ?: when (id) {
+            "claude" -> "Claude Code"
+            "codex" -> "Codex"
+            "opencode" -> "OpenCode"
+            "grok" -> "Grok Build"
+            "gemini" -> "Gemini CLI"
+            "codebuddy" -> "CodeBuddy (WorkBuddy)"
+            "workbuddy" -> "WorkBuddy"
+            else -> "Custom agent"
+        }

@@ -85,7 +85,11 @@ struct AgentModelPicker: View {
             || (bot?.backend == backend && bot?.fastModeShown == true)
     }
 
-    private var agentName: String { agents.first { $0.0 == backend }?.1 ?? backend }
+    /// 目录只供选择，已保存的 Buddy 后端复用主机会话的名称。
+    private var agentName: String {
+        agents.first { $0.0 == backend }?.1
+            ?? (backend == "codebuddy" || backend == "workbuddy" ? store.backendName(backend) : backend)
+    }
     private var modelName: String { value.wrappedValue.isEmpty ? L10n.tr("Default") : modelChoices.first { $0.0 == value.wrappedValue }?.1 ?? value.wrappedValue }
     /// 概括模型和推理档位，快速模式仅在设置可用并已开启时显示。
     private var summary: String {

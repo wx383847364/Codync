@@ -5,6 +5,7 @@ import { HStack, Spacer, VStack } from '../../components/Stack'
 import { Text } from '../../components/Text'
 import type { AgentModelsState } from './agent-models'
 import { useTr } from '../../lib/use-language'
+import { builtInBackendName } from '../../store/bot-mirror'
 import './agent-picker.css'
 import { isReasoningOption, ReasoningSlider } from './ReasoningSlider'
 
@@ -43,6 +44,8 @@ export function AgentModelPicker({ backend, models, selection, onChange, options
   const options: Choice[] = [{ id: '', label: agentDefault?.name ?? (current ? tr('Default · {name}').replaceAll('{name}', () => current.name) : tr('Default')) }, ...available.map((m) => ({ id: m.id, label: m.name }))]
   if (value && !available.some((m) => m.id === value)) options.push({ id: value, label: value })
   const agent = agents.find((a) => a.id === backend)
+  // 已保存的 WorkBuddy 会话仍需显示名称，即使它不再出现在可选目录。
+  const agentName = agent?.label ?? (backend === 'codebuddy' || backend === 'workbuddy' ? builtInBackendName(backend) : backend)
   const modelName = value ? options.find((o) => o.id === value)?.label ?? value : tr('Default')
   const summary = modelOptions.map((o) => o.values.find((v) => v.id === (chosen[o.id] ?? o.default))?.name).filter(Boolean).join(' · ')
   const browse = stage === 'agents' || stage === 'models'
@@ -65,8 +68,8 @@ export function AgentModelPicker({ backend, models, selection, onChange, options
   }
   return (
     <VStack gap={8} className="agent-picker">
-      <button className="agent-picker-summary" title={[agent?.label ?? backend, modelName, summary, fastOn ? tr("Fast") : ""].filter(Boolean).join(" · ")} aria-expanded={stage !== 'closed'} onClick={() => open(stage === 'closed' ? 'models' : 'closed')}>
-        <span className="agent-picker-identity">{agent?.leading}<Text key={backend} className="agent-picker-text-change">{agent?.label ?? backend}</Text></span>
+      <button className="agent-picker-summary" title={[agentName, modelName, summary, fastOn ? tr("Fast") : ""].filter(Boolean).join(" · ")} aria-expanded={stage !== 'closed'} onClick={() => open(stage === 'closed' ? 'models' : 'closed')}>
+        <span className="agent-picker-identity">{agent?.leading}<Text key={backend} className="agent-picker-text-change">{agentName}</Text></span>
         <span className="agent-picker-model" title={modelName}><span key={modelName} className="agent-picker-text-change">{modelName}</span></span>
         {summary && <span className="agent-picker-effort" title={summary}><span key={summary} className="agent-picker-text-change">{summary}</span></span>}
         {fastOn && <Icon name="bolt" size={12} title={tr('Fast mode')} />}
@@ -74,7 +77,7 @@ export function AgentModelPicker({ backend, models, selection, onChange, options
       </button>
       {stage !== 'closed' && <VStack gap={10} className="agent-picker-panel fade-in">
         <div className="agent-picker-selectors">
-          {onAgentChange && <button className="agent-picker-choice" title={agent?.label ?? backend} aria-expanded={stage === 'agents'} onClick={() => open(stage === 'agents' ? 'settings' : 'agents')}>{agent?.leading}<Text truncate>{agent?.label ?? backend}</Text><Icon name={stage === 'agents' ? 'chevron.up' : 'chevron.down'} size={10} /></button>}
+          {onAgentChange && <button className="agent-picker-choice" title={agentName} aria-expanded={stage === 'agents'} onClick={() => open(stage === 'agents' ? 'settings' : 'agents')}>{agent?.leading}<Text truncate>{agentName}</Text><Icon name={stage === 'agents' ? 'chevron.up' : 'chevron.down'} size={10} /></button>}
           <button className="agent-picker-choice" title={options.find((o) => o.id === value)?.label} aria-expanded={stage === 'models'} onClick={() => open(stage === 'models' ? 'settings' : 'models')}><Text truncate>{modelName}</Text><Icon name={stage === 'models' ? 'chevron.up' : 'chevron.down'} size={10} /></button>
         </div>
         {children}

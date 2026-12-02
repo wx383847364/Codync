@@ -69,3 +69,56 @@ async fn a_model_refused_after_a_resume_leaves_the_session_to_resume_again() {
     assert_eq!(host.requests(&bot, "session/resume").len(), 2);
     assert_eq!(host.requests(&bot, "session/new").len(), 1, "the agent refused to resume a session it still held");
 }
+
+/// 验证会话创建和恢复时保留内置工具、冲突连接器及 `CodeBuddy` 的加载方式。
+#[tokio::test]
+async fn session_keeps_builtin_tools_and_same_named_connectors() {
+    if common::python_missing() {
+        return;
+    }
+    let mut host = Host::start().await;
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/resume_agent.py");
+    let command = common::python_agent(&fixture);
+    // 通过正常安装入口制造两个已保存的 ID，较短别名被占用时需要继续避让。
+    for id in ["computer", "codync-computer"] {
+        let added = host.call("installConnector", json!({"name": id, "command": "unused"})).await;
+        assert_eq!(added["connector"]["id"], id);
+    }
+    let mut bots = Vec::new();
+    for (name, backend, computer) in [
+        ("CodeBuddy computer", "codebuddy", true),
+        ("CodeBuddy shell", "codebuddy", false),
+        ("Custom computer", "custom", true),
+    ] {
+        let result = host
+            .call(
+                "createBot",
+                json!({"name": name, "backend": backend, "command": command, "computer": computer, "connectors": ["computer", "codync-computer"], "notify": false}),
+            )
+            .await;
+        let bot = result["bot"]["id"].as_str().unwrap().to_owned();
+        host.reply(&bot, "open").await;
+        bots.push((bot, backend, computer));
+    }
+    host.restart(|_| {}).await;
+    for (bot, backend, computer) in bots {
+        host.reply(&bot, "reopen").await;
+        for method in ["session/new", "session/resume"] {
+            let requests = host.requests(&bot, method);
+            assert_eq!(requests.len(), 1, "{backend} {method}");
+            let servers = requests[0]["params"]["mcpServers"].as_array().unwrap();
+            let server = servers.iter().find(|server| server["name"] == "computer");
+            assert_eq!(server.is_some(), computer, "{backend} {method}");
+            // 会话别名与是否启用桌面工具无关，执行桥仍用已保存的连接器 ID。
+            for (name, id) in [("codync-computer-2", "computer"), ("codync-computer", "codync-computer")] {
+                let alias = servers.iter().find(|server| server["name"] == name).unwrap();
+                assert_eq!(alias["args"][2], "--connector");
+                assert_eq!(alias["args"][3], id);
+            }
+            for server in servers {
+                let direct = backend == "codebuddy";
+                assert_eq!(server["_meta"]["defer_loading"].as_bool(), direct.then_some(false), "{backend} {method}");
+            }
+        }
+    }
+}

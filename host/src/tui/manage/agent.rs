@@ -7,9 +7,14 @@ use super::super::app::{After, App, Editor, Overlay};
 use super::{AgentSetup, Fields, Input, Reply, SetupRow, Submit, ctrl, s};
 
 impl App {
-    /// What the user calls agent `id` on this computer ("Claude Code").
+    /// 显示主机目录中的名称；目录缺省时使用 Buddy 的已知名称，保留旧会话标识。
     pub fn agent_name(&self, id: &str) -> String {
-        self.backends.iter().find(|b| b["id"] == id).and_then(|b| b["name"].as_str()).unwrap_or(id).to_owned()
+        // WorkBuddy 不再出现在公开目录，仍可从内部定义读取旧会话的名称。
+        let buddy_name = match id {
+            "codebuddy" | "workbuddy" => crate::agent::backends::harness(id).map_or(id, |harness| harness.name),
+            _ => id,
+        };
+        self.backends.iter().find(|b| b["id"] == id).and_then(|b| b["name"].as_str()).unwrap_or(buddy_name).to_owned()
     }
 
     /// `recheck`: opened from a chat's sign-in request, whose agent refused a turn, so the agent

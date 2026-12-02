@@ -152,24 +152,36 @@ impl Actor {
                 .collect();
         let composio = crate::market::composio::enabled_for(&self.hub.store, &self.cfg.connectors)?;
         let builtin = [
-            Some("connectors"),
-            Some("chat"),
-            Some("team"),
-            self.cfg.manage_team.then_some("manage"),
-            Some("memory"),
-            Some("routines"),
-            self.cfg.computer.then_some("computer"),
-            composio.then_some("composio"),
+            ("connectors", true),
+            ("chat", true),
+            ("team", true),
+            ("manage", self.cfg.manage_team),
+            ("memory", true),
+            ("routines", true),
+            ("computer", self.cfg.computer),
+            ("composio", composio),
         ];
-        for name in builtin.into_iter().flatten() {
+        // 禁用的内置名称也保留，避免切换能力后同一个连接器失去旧名称。
+        let reserved = builtin.map(|(name, _)| name.to_owned()).into();
+        // 只改连接器的 ACP 名称，保留路由参数里的安装 ID。映射不能用于识别内置工具。
+        codex_names::rename(&mut servers, &reserved);
+        for (name, enabled) in builtin {
+            if !enabled {
+                continue;
+            }
             servers.push(crate::mcp::acp_server(name, &exe, &[name, "--bot", &self.cfg.id], port));
         }
-        if let Some(group) = self.isolated_group_room() {
-            for server in &mut servers {
-                if let Some(env) = server["env"].as_array_mut() {
-                    // 内置工具和连接器都绑定同一独立群，迟到结果不可被其它群读取。
-                    env.push(json!({"name":crate::mcp::GROUP_SESSION_ENV,"value":group}));
-                }
+        let group = self.isolated_group_room();
+        for server in &mut servers {
+            if self.cfg.backend == "codebuddy" {
+                // 延迟包装器和实际工具可能复用审批 ID。在服务器级关闭延迟加载，保留 CLI 的默认工具。
+                server["_meta"]["defer_loading"] = false.into();
+            }
+            if let Some(group) = group
+                && let Some(env) = server["env"].as_array_mut()
+            {
+                // 内置工具和连接器都绑定同一独立群，迟到结果不可被其它群读取。
+                env.push(json!({"name":crate::mcp::GROUP_SESSION_ENV,"value":group}));
             }
         }
         Ok(Value::Array(servers))

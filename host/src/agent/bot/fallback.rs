@@ -338,8 +338,12 @@ impl Actor {
     /// The turn moves past agent `agent`, signed out: its sign-in card goes in the chat, holding no message (the next
     /// agent answers them, unless none can: `fall_back`). Signing in there brings the bot back (`fallback::signed_in`).
     /// Once per turn.
+    /// 仅记录仍有登录入口的 Agent，避免整条链失败时把重试绑定到已关闭的登录入口。
     fn left_signed_out(&mut self, agent: &str) {
-        if crate::agent::backends::harness(agent).is_some() && !self.relay.signed_out.iter().any(|a| a == agent) {
+        if agent != crate::agent::backends::LEGACY_WORKBUDDY
+            && crate::agent::backends::harness(agent).is_some()
+            && !self.relay.signed_out.iter().any(|a| a == agent)
+        {
             self.relay.signed_out.push(agent.to_owned());
             self.sign_in_card(agent, &[]);
         }
