@@ -129,10 +129,9 @@ impl Actor {
                 let _ = reply.send(self.react(&emoji, to.as_deref()));
             }
             Cmd::SendFile { path, name, cancelled, reply, .. } => self.begin_file(path, name, cancelled, reply),
-            #[cfg(target_os = "macos")]
-            Cmd::VisualTestResult { group_session, generation, text, screenshot, reply } => {
+            Cmd::VisualTestResult { group_session, generation, text, screenshots, reply } => {
                 if !reply.is_closed() {
-                    let result = self.publish_visual_test(group_session.as_deref(), generation, text, screenshot);
+                    let result = self.publish_visual_test(group_session.as_deref(), generation, text, screenshots);
                     let _ = reply.send(result);
                 }
             }
@@ -253,12 +252,13 @@ impl Actor {
         self.cancel_turn().await;
     }
 
-    /// Stops the running turn only (queued ones stay).
+    /// 停止当前回合和它的视觉会话，保留后续队列。
     pub(super) async fn cancel_turn(&mut self) {
         if self.turn.is_none() {
             return;
         }
         self.stop_requested = true;
+        self.hub.sandbox_visual.cancel(&self.hub, &self.cfg.id);
         self.hub.set_runtime(&self.cfg.id, |r| r.guiding_delivery_id = None);
         self.cancel_deadline.get_or_insert_with(|| Instant::now() + CANCEL_GRACE);
         self.files.cancel();

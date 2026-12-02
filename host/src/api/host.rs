@@ -71,6 +71,7 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
                 "version": env!("CARGO_PKG_VERSION"),
                 "minApp": crate::compat::MIN_APP,
                 "fileImageInfo": true,
+                "browserPreviews": matches!(caller, Caller::Local),
                 "duplicateBot": true,
                 "groupSessions": true,
                 "groupMemberPicker": true,
@@ -246,6 +247,12 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             hub.screen.set_enabled(&hub.store, b["enabled"].as_bool().unwrap_or(false)).await?;
             hub.screen.state()
         }
+        "browserExecutorPoll"
+        | "browserExecutorClaim"
+        | "browserExecutorReply"
+        | "browserPreviewList"
+        | "browserPreviewOpen"
+        | "browserPreviewStop" => crate::screen::browser_preview::call(hub, method, &b).await?,
         "computerTools" => crate::screen::computer_tools(hub, b["botId"].as_str()).await,
         "computerCall" => {
             let args = b.get("arguments").filter(|a| a.is_object()).cloned().unwrap_or_else(|| json!({}));

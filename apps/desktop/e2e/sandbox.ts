@@ -36,7 +36,8 @@ export async function attach(): Promise<{ browser: Browser; page: Page }> {
   const page = browser
     .contexts()
     .flatMap((context) => context.pages())
-    .find((p) => !p.url().startsWith('devtools://'))
+    // 新的离屏开发服也会出现在 Dev CDP 上，只连接 Codync 自己的聊天窗口。
+    .find((p) => new URL(p.url()).searchParams.get('window') === 'chat')
   if (!page) throw new Error('The sandbox app has no window open.')
   // 英文定位器不应依赖系统语言，也不能继承上一项语言测试恢复的设置。
   await setPref(page, 'appLanguage', 'en')

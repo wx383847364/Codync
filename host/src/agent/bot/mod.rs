@@ -220,6 +220,8 @@ pub(crate) struct Conn {
     /// 本进程里每个 ACP ID 的会话槽，防止新进程重用 ID 时跨槽加载。
     session_slots: HashMap<String, Option<String>>,
     confirmed_models: HashMap<String, String>,
+    #[cfg(target_os = "macos")]
+    verified_mcp_images: bool,
     started: Instant,
     /// 每次打开都生成身份，拒绝删除重启后或同进程重新分配的旧 ACP ID。
     opened_sessions: HashMap<String, String>,

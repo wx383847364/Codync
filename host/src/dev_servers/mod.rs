@@ -74,6 +74,7 @@ struct View {
     started_at: Option<i64>,
     exit_code: Option<i32>,
     managed: bool,
+    preview_available: bool,
 }
 
 /// A server's first process, told from a later one with the same pid. Windows keeps none: a job ends with the host
@@ -141,6 +142,7 @@ impl Live {
         }
     }
 
+    /// 向各客户端提供已由宿主确认的本机预览能力。
     fn view(&self) -> View {
         View {
             id: self.saved.id.clone(),
@@ -152,6 +154,7 @@ impl Live {
             started_at: self.started_at,
             exit_code: self.exit_code,
             managed: true,
+            preview_available: self.status == Status::Running && ports::preview_address(&self.sockets).is_some(),
         }
     }
 
@@ -225,6 +228,29 @@ impl DevServers {
             servers.extend(found.iter().map(Detected::view));
         }
         json!(servers)
+    }
+
+    /// 仅从这个 Bot 当前的已登记服务取数字环回地址。LAN-only 服务不授予浏览器访问。
+    pub(crate) fn preview_target(&self, bot: &str, id: &str) -> Result<(String, String)> {
+        let managed = self
+            .live
+            .locked()
+            .get(id)
+            .filter(|live| live.saved.bot == bot && live.status.active())
+            .map(|live| (live.saved.name.clone(), live.sockets.clone()));
+        let (name, sockets) = managed
+            .or_else(|| {
+                self.detected
+                    .locked()
+                    .get(bot)?
+                    .iter()
+                    .find(|live| live.view().id == id)
+                    .map(|live| (live.name.clone(), live.sockets.clone()))
+            })
+            .ok_or_else(|| anyhow!("The registered development server is not running."))?;
+        let address = ports::preview_address(&sockets)
+            .ok_or_else(|| anyhow!("The development server has no loopback HTTP port."))?;
+        Ok((name, address))
     }
 
     /// `command`: the line it was started with, on `backend`'s harness.

@@ -1,13 +1,17 @@
 import { BrowserAuthentication } from './browser-authentication'
 import { app, ipcMain, shell } from 'electron'
-import { identity } from './environment'
+import { backgroundSandbox, identity } from './environment'
 
 // Browser sign-ins that come back to this app on a custom scheme (ASWebAuthenticationSession's
 // job on the iPhone): connector OAuth (`codync://oauth`) and the account (`com.pokai.Codync://callback`).
 
 export const SCHEMES = [identity.scheme, identity.appId]
 
-const browser = new BrowserAuthentication((url) => shell.openExternal(url))
+// 后台验收仍可恢复测试账号，但主动的系统浏览器登录会改变前台应用。
+const browser = new BrowserAuthentication(async (url) => {
+  if (backgroundSandbox) throw new Error('System browser sign-in is unavailable during background testing.')
+  await shell.openExternal(url)
+})
 
 export { AuthenticationEnded } from './browser-authentication'
 

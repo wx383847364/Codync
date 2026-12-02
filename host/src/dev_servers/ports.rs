@@ -3,7 +3,7 @@
 use anyhow::{Result, anyhow};
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 /// A process listening on a TCP socket.
 #[derive(Clone, Debug)]
@@ -47,6 +47,20 @@ pub fn interfaces() -> Vec<IpAddr> {
         if_addrs::get_if_addrs().unwrap_or_default().iter().map(if_addrs::Interface::ip).collect();
     all.sort();
     all
+}
+
+/// 保留具体环回地址，只把绑定所有网卡的监听转成对应的环回地址。
+pub(super) fn preview_address(sockets: &[SocketAddr]) -> Option<String> {
+    let socket = sockets
+        .iter()
+        .filter(|socket| socket.ip().is_loopback() || socket.ip().is_unspecified())
+        .min_by_key(|socket| (socket.port(), socket.is_ipv6(), socket.ip().is_unspecified()))?;
+    let ip = match socket.ip() {
+        IpAddr::V4(ip) if ip.is_unspecified() => Ipv4Addr::LOCALHOST.into(),
+        IpAddr::V6(ip) if ip.is_unspecified() => Ipv6Addr::LOCALHOST.into(),
+        ip => ip,
+    };
+    Some(format!("http://{}", SocketAddr::new(ip, socket.port())))
 }
 
 /// The addresses for `sockets`. Blocking: reading this computer's addresses may start a process.

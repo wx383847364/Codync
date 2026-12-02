@@ -271,3 +271,14 @@ fn a_log_that_cant_be_read_says_so_and_a_missing_one_is_empty() {
     assert!(read_end(&folder).is_err(), "a folder isn't a log");
     std::fs::remove_dir_all(&folder).expect("cleaning up a test's folder");
 }
+
+/// 同一个端口的不同环回绑定是不同站点，不能把具体绑定重写成默认环回。
+#[test]
+fn preview_address_preserves_the_registered_loopback_binding() {
+    let alias = "127.0.0.2:8000".parse().unwrap();
+    let public = "192.0.2.1:7000".parse().unwrap();
+    assert_eq!(super::ports::preview_address(&[alias, public]).as_deref(), Some("http://127.0.0.2:8000"));
+    assert_eq!(super::ports::preview_address(&[public]), None);
+    let wildcard = "[::]:8000".parse().unwrap();
+    assert_eq!(super::ports::preview_address(&[wildcard]).as_deref(), Some("http://[::1]:8000"));
+}

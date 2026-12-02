@@ -113,6 +113,8 @@ host answers and sends it once the host is up.
 | `voice_call_finished` | host | `endCall` (older apps `logCall`) | `seconds` |
 | `remote_screen_opened` | host | `screenPrepare` (each connection, reconnects included) | — |
 | `screen_taken_over` | host | `screenTakeover` (taking control, not handing it back) | — |
+| `sandbox_visual_test` | host | Registered macOS sandbox visual test | `outcome`: fixed verdict, `category`: execution phase or failure class, `frames_to_model`: count |
+| `browser_visual_test` | host | A Bot tests an owned loopback development server | `outcome`: phase or verdict, `category`: fixed failure class, `frames_to_model`: evidence frames sent |
 | `connector_installed` | host | `installConnector`; a Composio app once its connection is `active` | `connector` (catalog name, `composio` or `custom`) |
 | `connectors_imported` | host | `importConnectors` | `count` |
 | `connector_removed` | host | `removeConnector` | — |

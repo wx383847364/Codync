@@ -200,12 +200,27 @@ enum Sub {
     /// Add Codync's own Node.js, for agents that run on it (an agent's setup step).
     #[command(hide = true)]
     Node,
+    /// Register or revoke a trusted local visual-test worktree (macOS).
+    #[cfg(target_os = "macos")]
+    VisualTarget {
+        #[command(subcommand)]
+        action: VisualTargetAction,
+    },
     /// Built-in MCP servers that bots are started with (stdio).
     #[command(hide = true)]
     Mcp {
         #[command(subcommand)]
         server: McpServer,
     },
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Subcommand)]
+enum VisualTargetAction {
+    /// Register a managed codex worktree and print its ID.
+    Register { worktree: std::path::PathBuf },
+    /// Revoke a registered worktree ID.
+    Remove { id: String },
 }
 
 #[derive(Subcommand)]
@@ -487,6 +502,17 @@ async fn main() -> Result<()> {
         }
         Sub::Mcp { server: McpServer::Connectors { bot, port } } => {
             mcp::serve(bot, port, mcp::Server::Connectors).await
+        }
+        #[cfg(target_os = "macos")]
+        Sub::VisualTarget { action } => {
+            let (store, _, _) = open_store()?;
+            match action {
+                VisualTargetAction::Register { worktree } => {
+                    println!("{}", screen::sandbox_visual::target::register(&store, &worktree)?);
+                }
+                VisualTargetAction::Remove { id } => screen::sandbox_visual::target::remove(&store, &id)?,
+            }
+            Ok(())
         }
         Sub::Mcp { server: McpServer::Computer { bot, port } } => mcp::serve(bot, port, mcp::Server::Computer).await,
         Sub::Mcp { server: McpServer::Routines { bot, port } } => mcp::serve(bot, port, mcp::Server::Routines).await,

@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app, ipcMain, protocol, shell, webFrameMain, type WebContents, type WebFrameMain } from 'electron'
+import { backgroundSandbox } from './environment'
 import { ARTIFACT_SCHEME, followsUser, isArtifactURL, isArtifactViewer } from '../shared/artifacts'
 
 /**
@@ -16,6 +17,7 @@ export function registerArtifactScheme() {
   protocol.registerSchemesAsPrivileged([{ scheme: ARTIFACT_SCHEME, privileges: { standard: true, secure: true } }])
 }
 
+/** 提供嵌入式产物预览，后台验收不把产物交给原生浏览器。 */
 export function registerArtifacts() {
   protocol.handle(ARTIFACT_SCHEME, (request) => {
     const html = shown.get(new URL(request.url).hostname)
@@ -29,7 +31,9 @@ export function registerArtifacts() {
     // The least recently shown go first.
     for (const old of shown.keys()) if (shown.size > KEPT) shown.delete(old)
   })
+  // 后台窗口只验收应用内呈现，外跳会抢占当前用户应用。
   ipcMain.handle('artifacts:openInBrowser', async (_e, id: string, html: Uint8Array) => {
+    if (backgroundSandbox) throw new Error('Opening an external browser is unavailable during background testing.')
     check(id, html)
     const folder = join(app.getPath('temp'), 'codync-artifacts')
     await mkdir(folder, { recursive: true })
@@ -90,7 +94,7 @@ export function keepArtifactsInFrame(contents: WebContents) {
 /** The viewer: an artifact frame in the chat window's own page (one inside an artifact never is), not a card's. */
 const isViewer = (frame: WebFrameMain | null | undefined) => frame?.parent?.parent === null && isArtifactViewer(frame.url)
 
-/** A web or mail link opens in the system's app for it; any other scheme (an app's, a file share's) goes nowhere. */
+/** 仅在普通模式中允许将网页或邮件交给系统应用。 */
 function openWebLink(url: string) {
-  if (/^(https?|mailto):/.test(url)) void shell.openExternal(url)
+  if (!backgroundSandbox && /^(https?|mailto):/.test(url)) void shell.openExternal(url)
 }

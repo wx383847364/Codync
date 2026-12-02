@@ -5,7 +5,7 @@
 // Codync Dev from a worktree, --sandbox runs a sandbox from the main checkout, --name <name> runs
 // the sandbox of that name, --cloud lets the sandbox host use the dev cloud, --cdp opens the
 // DevTools protocol on the sandbox port + 10000, --onboarding shows the welcome flow (a sandbox
-// starts past it), --list shows every sandbox, --prune deletes the ones whose worktree is gone
+// starts past it), --background runs an isolated macOS test window with CDP, --list shows every sandbox, --prune deletes the ones whose worktree is gone
 // (and their Clerk test accounts and iPhone simulators).
 import { spawn, spawnSync } from 'node:child_process'
 import { closeSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -22,13 +22,16 @@ import { listSandboxes, managedTask, repositoryPaths, sandboxLocation } from './
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const root = resolve(desktop, '../..')
 const windows = process.platform === 'win32'
+const visualLaunchId = process.env.CODYNC_VISUAL_LAUNCH_ID
 const { values: flags } = parseArgs({
   options: {
     shared: { type: 'boolean' }, sandbox: { type: 'boolean' }, name: { type: 'string' },
     cloud: { type: 'boolean' }, onboarding: { type: 'boolean' }, cdp: { type: 'boolean' }, list: { type: 'boolean' }, prune: { type: 'boolean' },
-    worktree: { type: 'string' }, 'stop-worktree': { type: 'string' }, 'task-repo': { type: 'string' },
+    background: { type: 'boolean' }, 'visual-driver': { type: 'boolean' }, worktree: { type: 'string' }, 'stop-worktree': { type: 'string' }, 'task-repo': { type: 'string' },
   },
 })
+// 驱动模式用标准输出回复 Host，启动器和子进程日志单独留在标准错误。
+if (flags['visual-driver']) console.log = console.error
 const taskRepo = flags['task-repo'] ? resolve(flags['task-repo']) : root
 const { tasks } = repositoryPaths(taskRepo)
 
@@ -38,13 +41,16 @@ function childEnv() {
   return env
 }
 
+/** 启动失败时给 Host 返回可显示的原因，并保留本地日志。 */
 function fail(message) {
   console.error(message)
+  if (flags['visual-driver']) writeFileSync(1, `${JSON.stringify({ error: message.slice(0, 500) })}\n`)
   process.exit(1)
 }
 
 function run(cmd, args, env = process.env) {
-  if (spawnSync(cmd, args, { stdio: 'inherit', env }).status !== 0) fail(`${basename(cmd)} ${args.join(' ')} failed.`)
+  const stdio = flags['visual-driver'] ? ['ignore', 2, 2] : 'inherit'
+  if (spawnSync(cmd, args, { stdio, env }).status !== 0) fail(`${basename(cmd)} ${args.join(' ')} failed.`)
 }
 
 const answers = (port) => fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1000) }).then((r) => r.ok, () => false)
@@ -94,6 +100,11 @@ async function registerPort(recordFile) {
 
 /** The host this worktree's code builds (or `CODYNC_HOST_BIN`), compiled for Codync Dev. */
 function buildHost() {
+  if (flags['visual-driver']) {
+    const path = join(desktop, 'build/native/codync-host')
+    if (!existsSync(path)) fail('Build this worktree’s host with node tools/native-host.mjs dev first.')
+    return path
+  }
   if (process.env.CODYNC_HOST_BIN) return process.env.CODYNC_HOST_BIN
   if (process.platform === 'linux') {
     run('cargo', ['build', '--manifest-path', join(root, 'host/Cargo.toml')], { ...process.env, CODYNC_ENV: 'dev' })
@@ -103,17 +114,27 @@ function buildHost() {
   return join(desktop, 'build/native', windows ? 'codync-host.exe' : 'codync-host')
 }
 
-/** electron-vite leaves Electron running when it stops alone, so the app gets its own process group and stops as a whole. */
+/** 仅向这次启动的 Electron 进程组发送信号。 */
+function signalAppGroup(pid, signal) {
+  try {
+    process.kill(-pid, signal)
+  } catch (error) {
+    // macOS 进程组已退出，或只剩已退出、尚未被父进程回收的子进程。
+    if (error.code !== 'ESRCH' && error.code !== 'EPERM') throw error
+  }
+}
+
+/** 启动独立进程组，Vite 先退出时仍可回收自己的 Electron。 */
 function startApp(env = process.env) {
-  const child = spawn('electron-vite', ['dev'], { env, stdio: 'inherit', shell: windows, detached: !windows })
+  const stdio = flags['visual-driver'] ? ['ignore', 2, 2] : 'inherit'
+  const vite = flags['visual-driver'] ? join(desktop, 'node_modules/.bin/electron-vite') : 'electron-vite'
+  const child = spawn(vite, ['dev'], { env, stdio, shell: windows, detached: !windows && !flags['visual-driver'] })
+  // 普通 Dev 启动器持有 Vite 的进程组，自动验收则由 Host 持有整个启动树。
   const stop = () => {
-    if (windows) return void spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'])
-    try {
-      process.kill(-child.pid, 'SIGTERM')
-    } catch (e) {
-      // ESRCH: the group is gone. EPERM: macOS answers this for a group left with only zombies (Electron quit at once).
-      if (e.code !== 'ESRCH' && e.code !== 'EPERM') throw e
-    }
+    const pid = child.pid
+    if (!pid) return
+    if (windows) return void spawnSync('taskkill', ['/pid', String(pid), '/t', '/f'])
+    signalAppGroup(pid, 'SIGTERM')
   }
   return { child, stop }
 }
@@ -253,7 +274,10 @@ async function listAndPrune() {
 function prepareApp() {
   run(process.execPath, [join(desktop, 'tools/account-config.mjs'), 'dev'])
   // 新工作树 npm ci 后可能还缺 Electron 的平台二进制。
-  if (!existsSync(join(desktop, 'node_modules/electron/path.txt'))) run(process.execPath, [join(desktop, 'node_modules/electron/install.js')])
+  if (!existsSync(join(desktop, 'node_modules/electron/path.txt'))) {
+    if (flags['visual-driver']) fail('Install the worktree’s desktop and Electron development dependencies first.')
+    run(process.execPath, [join(desktop, 'node_modules/electron/install.js')])
+  }
 }
 
 /** 登记沙盒归属和启动器，任务收尾期间拒绝重新启动。 */
@@ -262,6 +286,9 @@ async function sandbox() {
   const task = managedTask(tasks, root)
   const finishing = task && join(tasks, task, '.finishing')
   if (finishing && existsSync(finishing)) fail(`Task ${task} is being cleaned up.`)
+  if (flags['visual-driver'] && (!task || home !== join(tasks, task, 'sandbox', name))) {
+    fail('A managed visual sandbox needs its own task data directory.')
+  }
   if (record && resolve(record.worktree) !== root) fail(`The sandbox ${name} belongs to ${record.worktree}. Pick another one: npm run dev -- --name <name>`)
   if (listSandboxes(tasks).some((s) => s.name === name && s.home !== home)) fail(`Sandbox name ${name} is already registered elsewhere.`)
   mkdirSync(home, { recursive: true })
@@ -270,26 +297,37 @@ async function sandbox() {
     fail(`Port ${port} of the sandbox ${name} is in use: stop the other run or choose another --name.`)
   }
   if (finishing && existsSync(finishing)) fail(`Task ${task} is being cleaned up.`)
-  const id = randomUUID()
+  const cdp = flags.cdp || flags.background ? port + 10000 : null
+  if (cdp && !(await isFree(cdp))) fail(`DevTools port ${cdp} of sandbox ${name} is in use.`)
+  const id = flags['visual-driver'] ? visualLaunchId : randomUUID()
   try {
     publishRecord(runFile(home), { id, pid: process.pid })
   } catch (error) {
     if (error.code !== 'EEXIST') throw error
     fail(`Sandbox ${name} has a launcher record at ${runFile(home)}. If its process has exited, remove that record and retry.`)
   }
-  // 退出处理留到 Host 和 Electron 已经退出，才能允许收尾删除它们的数据目录。
-  process.on('exit', () => {
+  // 只有本次启动释放自己的登记记录。
+  const clearRun = () => {
     rmSync(stopFile(home), { force: true })
     rmSync(runFile(home), { force: true })
-  })
+  }
+  process.on('exit', clearRun)
   if (finishing && existsSync(finishing)) fail(`Task ${task} is being cleaned up.`)
   prepareApp()
+  const visual = flags['visual-driver'] ? await import('./visual-driver.mjs') : null
   const host = buildHost()
   const log = join(home, 'host.log')
   // CODYNC_VAULT: the credential key goes with the sandbox folder, so Keychain neither keeps it nor asks about it.
   const hostEnv = { ...childEnv(), CODYNC_HOME: home, CODYNC_VAULT: 'folder', ...(flags.cloud ? {} : { CODYNC_CLOUD: 'off' }) }
+  if (visual) {
+    // 被验收的 Host 只从本次专用配置目录读取代理登录和项目设置。
+    const agentHome = join(home, 'agent-home')
+    mkdirSync(agentHome, { mode: 0o700, recursive: true })
+    Object.assign(hostEnv, { HOME: agentHome, XDG_CONFIG_HOME: join(agentHome, '.config'), CODYNC_AGENT_CHECKS: 'off' })
+  }
   const out = openSync(log, 'a')
-  const hostProcess = spawn(host, ['serve', '--port', String(port)], { env: hostEnv, stdio: ['ignore', out, out] })
+  const bind = flags.background ? ['--bind', '127.0.0.1'] : []
+  const hostProcess = spawn(host, ['serve', '--port', String(port), ...bind], { env: hostEnv, stdio: ['ignore', out, out] })
   closeSync(out)
   hostProcess.on('error', (e) => fail(`Couldn't start ${host}: ${e.message}`))
   let app = null
@@ -299,9 +337,20 @@ async function sandbox() {
     if (stopping) return
     stopping = true
     clearInterval(stopRequests)
-    hostProcess.kill()
-    app?.stop()
     process.exitCode = code
+    if (!visual) {
+      hostProcess.kill()
+      app?.stop()
+      return
+    }
+    // Host 通道断开时启动器仍持有同一个进程组。允许正常退出，然后清理剩余进程。
+    process.stdin.destroy()
+    signalAppGroup(process.pid, 'SIGTERM')
+    // 启动器也在自己的组里，先撤回登记，再终止仍未退出的进程。
+    setTimeout(() => {
+      clearRun()
+      signalAppGroup(process.pid, 'SIGKILL')
+    }, 1200)
   }
   // 请求绑定本次启动的随机标识，旧请求或复用的 PID 不会停止其他进程。
   const stopRequests = setInterval(() => {
@@ -317,6 +366,13 @@ async function sandbox() {
     stop(1)
   })
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => stop(130))
+  if (flags['visual-driver']) {
+    // Host 重启或退出导致管道关闭时，即使应用还在启动也要回收本次子进程。
+    process.stdin.once('end', () => stop(0))
+    // 父进程可能在最后一条回复之前退出；断管也要走同一清理。
+    process.stdout.on('error', () => stop(1))
+    process.stdin.resume()
+  }
   for (let tries = 0; !(await answers(port)); tries++) {
     if (stopping) return
     if (tries === 60) {
@@ -326,7 +382,6 @@ async function sandbox() {
     await delay(500)
   }
 
-  const cdp = flags.cdp ? port + 10000 : null
   const command = `CODYNC_HOME="${home}" "${host}"`
   console.log(`\nCodync Dev (${name}): a sandbox on port ${port}, data in ${home}${flags.cloud ? '' : ', dev cloud off'}`)
   console.log(`  pair a phone or simulator  ${command} pair --port ${port}`)
@@ -337,6 +392,7 @@ async function sandbox() {
   const appEnv = {
     ...childEnv(), CODYNC_HOME: home, CODYNC_PORT: String(port),
     ...(cdp ? { CODYNC_REMOTE_DEBUG: String(cdp) } : {}),
+    CODYNC_SANDBOX_BACKGROUND: flags.background ? '1' : '',
     CODYNC_DEV_ONBOARDING: flags.onboarding ? 'reset' : 'skip',
   }
   // The app trades the token only while it has no active session, so a signed-out or expired sandbox signs in again.
@@ -355,6 +411,13 @@ async function sandbox() {
     console.error(`Couldn't start electron-vite: ${e.message}`)
     stop(1)
   })
+  if (visual) {
+    // 驱动握手或运行异常时关闭所属沙箱。
+    await visual.serveVisual(cdp).then(() => stop(0), (error) => {
+      console.error(error.message)
+      stop(1)
+    })
+  }
 }
 
 if (flags['stop-worktree']) {
@@ -364,7 +427,16 @@ if (flags['stop-worktree']) {
 } else {
   if (flags.shared && (flags.sandbox || flags.name)) fail('--shared runs the default Codync Dev: leave out --sandbox and --name.')
   const mainCheckout = statSync(join(root, '.git')).isDirectory()
-  if (flags.sandbox || flags.name || (!mainCheckout && !flags.shared)) {
+  const isolated = flags.sandbox || flags.name || (!mainCheckout && !flags.shared)
+  if (flags['visual-driver'] && (!flags.background || !managedTask(tasks, root) ||
+    !/^[0-9a-f-]{36}$/.test(visualLaunchId ?? ''))) {
+    fail('--visual-driver requires a managed worktree and --background.')
+  }
+  // 后台模式只在验证过的 macOS 源码沙箱使用，云通知和共享数据不参与验收。
+  if (flags.background && (!isolated || flags.cloud || process.platform !== 'darwin')) {
+    fail('--background requires an isolated macOS sandbox without --cloud.')
+  }
+  if (isolated) {
     await sandbox()
   } else {
     prepareApp()

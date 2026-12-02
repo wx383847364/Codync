@@ -34,6 +34,96 @@ pub(crate) fn access_token(info: &Value) -> Option<&str> {
         .find_map(|key| info["userInfo"][key].as_str().filter(|token| !token.is_empty()))
 }
 
+/// 已知会改写 `CodeBuddy` 系列的配置目录、产品或模型地址的环境变量。
+pub(crate) const ROUTING_ENVIRONMENT: &[&str] = &[
+    "CODEBUDDY_HOME",
+    "CODEBUDDY_CONFIG_DIR",
+    "WORKBUDDY_CONFIG_DIR",
+    "CODEBUDDY_BASE_URL",
+    "CODEBUDDY_INTERNET_ENVIRONMENT",
+    "CODEBUDDY_INTERNET_ENVIROMENT",
+    "ACC_PRODUCT_CONFIG",
+    "ACC_PRODUCT_CONFIG_V3",
+    "ACC_PRODUCT_CONFIG_V2",
+    "ACC_PRODUCT_CONFIG_PATH",
+];
+
+/// 只接受实测过的原生 ACP 程序、版本和默认路由。未知链路由用户看证据。
+#[cfg(target_os = "macos")]
+pub(crate) async fn verified_visual_adapter(
+    backend: &str,
+    customized: bool,
+    candidate: &crate::agent::registry::Cmd,
+    cwd: &str,
+    env: &[(String, String)],
+) -> bool {
+    use std::{path::Path, process::Stdio, time::Duration};
+    if backend != "codebuddy" || customized || candidate.args != "--acp" || has_visual_override(env) {
+        return false;
+    }
+    let Some(path) = ["codebuddy", "cbc"]
+        .into_iter()
+        .filter_map(crate::agent::backends::which)
+        .find(|path| crate::shell::quote(&path.to_string_lossy()) == candidate.program)
+    else {
+        return false;
+    };
+    if !default_visual_settings(Path::new(cwd)).await {
+        return false;
+    }
+    let mut command = tokio::process::Command::new(path);
+    command.arg("--version").current_dir(cwd).stdin(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
+    tokio::time::timeout(Duration::from_secs(3), command.output()).await.is_ok_and(|output| {
+        output
+            .is_ok_and(|output| output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "2.188.0")
+    })
+}
+
+/// 有自定义 endpoint 或账号产品配置时，同名模型不能复用已验证链路。
+#[cfg(target_os = "macos")]
+fn has_visual_override(env: &[(String, String)]) -> bool {
+    ROUTING_ENVIRONMENT
+        .iter()
+        .chain(["ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "OPENAI_API_BASE"].iter())
+        .any(|key| std::env::var_os(key).is_some() || env.iter().any(|(name, _)| name == key))
+}
+
+/// 检查用户、项目和本地设置。配置无法读取时保守地保留图片给用户审核。
+#[cfg(target_os = "macos")]
+async fn default_visual_settings(cwd: &std::path::Path) -> bool {
+    let folders = cwd
+        .ancestors()
+        .map(|folder| folder.join(".codebuddy"))
+        .chain(dirs::home_dir().into_iter().map(|home| home.join(".codebuddy")));
+    for folder in folders {
+        if tokio::fs::try_exists(folder.join("models.json")).await.unwrap_or(true) {
+            return false;
+        }
+        for file in ["settings.json", "settings.local.json"] {
+            let text = match tokio::fs::read_to_string(folder.join(file)).await {
+                Ok(text) => text,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => return false,
+            };
+            let Ok(settings) = serde_json::from_str::<Value>(&text) else { return false };
+            if ["endpoint", "enterpriseEndpoint", "envRouteMode", "modelProviders", "providers"]
+                .iter()
+                .any(|key| !settings[key].is_null())
+                || ROUTING_ENVIRONMENT.iter().any(|key| !settings["env"][key].is_null())
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// 模型必须由正处理当前回合的 ACP 会话确认。
+#[cfg(target_os = "macos")]
+pub(crate) fn verified_visual_model(adapter: bool, model: Option<&str>) -> bool {
+    adapter && model == Some("hy4std")
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{AUTH_REQUIRED, RpcError, needs_sign_in};
@@ -46,6 +136,17 @@ mod tests {
         assert!(access_token(&json!({"userInfo": null})).is_none());
         assert_eq!(access_token(&json!({"userInfo": {"accessToken": "new"}})), Some("new"));
         assert_eq!(access_token(&json!({"userInfo": {"accessToken": "", "token": "legacy"}})), Some("legacy"));
+    }
+
+    /// 未确认的模型、版本或配置继续保存证据，不走图像工具链。
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn images_require_the_confirmed_adapter_and_model() {
+        assert!(!verified_visual_model(false, Some("hy4std")));
+        assert!(!verified_visual_model(true, None));
+        assert!(!verified_visual_model(true, Some("hy4flash")));
+        assert!(verified_visual_model(true, Some("hy4std")));
+        assert!(has_visual_override(&[("CODEBUDDY_BASE_URL".into(), "https://example.invalid".into())]));
     }
 
     fn refusal(error: &str) -> Value {

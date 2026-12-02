@@ -71,8 +71,6 @@ fn is_codex(hub: &Hub, cfg: &crate::store::BotConfig) -> bool {
 
 /// 按实际运行的 Agent 补充视觉测试工具，保留常规桌面操作。
 pub async fn computer_tools(hub: &Arc<Hub>, bot: Option<&str>) -> Value {
-    #[cfg(not(target_os = "macos"))]
-    let _ = bot;
     let screen = &hub.screen;
     let mut tools = match backend() {
         Backend::Driver => cua::tools(screen).await,
@@ -86,6 +84,9 @@ pub async fn computer_tools(hub: &Arc<Hub>, bot: Option<&str>) -> Value {
     if bot.and_then(|id| hub.store.bot(id).ok().flatten()).is_some_and(|row| is_codex(hub, &row.config)) {
         tools.push(super::codex_visual::tool());
     }
+    if bot.is_some() {
+        tools.extend(super::sandbox_visual::tools());
+    }
     json!({"tools": tools})
 }
 
@@ -95,8 +96,9 @@ pub async fn computer(hub: &Arc<Hub>, bot: &str, name: &str, group: Option<&str>
     if !row.config.computer {
         bail!("Computer use is turned off for this bot.");
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = group;
+    if super::sandbox_visual::handles(name) {
+        return super::sandbox_visual::call(hub, bot, group, name, args).await;
+    }
     #[cfg(target_os = "macos")]
     if name == VISUAL_TEST && is_codex(hub, &row.config) {
         return Ok(super::codex_visual::run(hub, &row.config, group, &args).await);

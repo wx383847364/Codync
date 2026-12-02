@@ -20,6 +20,7 @@ import { devServerSummary } from '@shared/dev-servers'
 import { ChatRow, TimeSeparator } from './ChatRows'
 import { GroupContexts } from './GroupContexts'
 import { HandoffNotice } from './HandoffNotice'
+import { DevServerPreviewCards } from './DevServerPreviewCards'
 import { DevServerTitle } from './DevServersSection'
 import { WorkingTransition } from './WorkingTransition'
 import { RoutineNotice } from './RoutineNotice'
@@ -200,6 +201,7 @@ export const ThreadView = memo(function ThreadView({ botId }: { botId: string })
           ) : artifactId ? null : (
             // The artifact over the chat has its own box (two would both take the voice shortcut).
             <>
+              <DevServerPreviewCards chatId={botId} />
               <QueuedMessages botId={botId} />
               <Composer
                 botId={botId}

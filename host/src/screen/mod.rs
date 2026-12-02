@@ -45,6 +45,8 @@ mod signaling;
 mod viewer;
 
 pub use computer::{VISUAL_TEST, computer, computer_tools};
+pub(crate) mod browser_preview;
+pub(crate) mod sandbox_visual;
 pub use helper::serve_helpers;
 #[cfg(target_os = "linux")]
 pub use helper::supervise_linux_helper;

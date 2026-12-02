@@ -1,7 +1,7 @@
 //! 将单次视觉检查交给本机 Codex 桌面版，并沿原工具桥返回结果。
 use super::Screen;
-use crate::agent::bot::Cmd;
 use crate::chat::files::{self, Snapshot};
+use crate::chat::outbox::publish_visual;
 use crate::hub::Hub;
 use crate::mcp::receipts::{Scope, current_scope};
 use crate::store::BotConfig;
@@ -148,7 +148,7 @@ pub(super) async fn run(hub: &Arc<Hub>, cfg: &BotConfig, group: Option<&str>, ar
     };
     let message = format!("Codex App · {status}\n\n{summary}");
     let posted = match scope {
-        Ok(scope) => publish(hub, &cfg.id, group, &scope, message, screenshot).await,
+        Ok(scope) => publish_visual(hub, &cfg.id, group, &scope, message, screenshot.into_iter().collect()).await,
         Err(error) => Err(error),
     };
     crate::analytics::capture(
@@ -231,31 +231,6 @@ async fn execute(
         "The Codex App returned a verdict without a screenshot."
     );
     Ok((report, screenshot))
-}
-
-/// 将携带发起回合代次的终态交给 actor，由其校验并原子发布。
-async fn publish(
-    hub: &Hub,
-    bot: &str,
-    group: Option<&str>,
-    scope: &Scope,
-    text: String,
-    screenshot: Option<Snapshot>,
-) -> Result<()> {
-    let (reply, received) = tokio::sync::oneshot::channel();
-    hub.send_cmd(
-        bot,
-        Cmd::VisualTestResult {
-            group_session: group.map(str::to_owned),
-            generation: scope.generation,
-            text,
-            screenshot,
-            reply,
-        },
-    )?;
-    tokio::time::timeout(Duration::from_secs(10), received)
-        .await
-        .context("The originating chat did not accept the visual test result in time.")??
 }
 
 pub(super) struct VisualRun {

@@ -51,6 +51,10 @@ const bridge: CodyncBridge = {
       return host.subscribe(since, onData)
     },
   },
+  browserPreview: {
+    // 演示版没有本机 Host 和预览执行器。
+    frame: async () => null,
+  },
   account: {
     state: async () => account,
     onChange: none,

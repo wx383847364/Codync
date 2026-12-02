@@ -117,3 +117,61 @@ async fn send_file(hub: &Arc<Hub>, bot: &str, group: Option<&str>, args: &Value)
     delivered.map_err(|_| anyhow!("file sharing interrupted"))??;
     Ok(json!({"sent": true}))
 }
+
+/// 将携带发起回合代次的终态交给 actor，由其校验并原子发布。
+pub(crate) async fn publish_visual(
+    hub: &Hub,
+    bot: &str,
+    group: Option<&str>,
+    scope: &crate::mcp::receipts::Scope,
+    text: String,
+    screenshots: Vec<crate::chat::files::Snapshot>,
+) -> Result<()> {
+    let (reply, received) = oneshot::channel();
+    hub.send_cmd(
+        bot,
+        Cmd::VisualTestResult {
+            group_session: group.map(str::to_owned),
+            generation: scope.generation,
+            text,
+            screenshots,
+            reply,
+        },
+    )?;
+    tokio::time::timeout(Duration::from_secs(10), received)
+        .await
+        .map_err(|_| anyhow!("The originating chat did not accept the visual test result in time."))??
+}
+
+/// 宿主发布自己的预览状态，使用启动时固定的聊天与回合；回合结束后仍可记录终态。
+pub(crate) fn publish_visual_status(
+    hub: &Hub,
+    bot: &str,
+    scope: &crate::mcp::receipts::Scope,
+    turn: i64,
+    text: &str,
+    screenshots: &mut [crate::chat::files::Snapshot],
+) -> Result<()> {
+    use crate::store::{EntryKind, Lane};
+    let lane = Lane::main(scope.room.as_deref().unwrap_or(bot));
+    // 现有附件卡片有独立条目；先提交状态，保存附件失败时仍能看到结果。
+    let status = serde_json::json!({"text":text,"final":true,"author":bot});
+    hub.transcript_update(|| {
+        anyhow::ensure!(hub.store.bot(bot)?.is_some_and(|row| !row.deleted), "the originating bot was deleted");
+        let entry = hub.store.insert_entry(&lane, EntryKind::Agent, turn, &status)?;
+        Ok(((), vec![entry]))
+    })?;
+    if !screenshots.is_empty() {
+        let files = screenshots.iter().map(|file| &file.meta).collect::<Vec<_>>();
+        let data = serde_json::json!({"text":"","final":true,"author":bot,"files":files});
+        hub.transcript_update(|| {
+            anyhow::ensure!(hub.store.bot(bot)?.is_some_and(|row| !row.deleted), "the originating bot was deleted");
+            let entry = hub.store.insert_entry(&lane, EntryKind::Agent, turn, &data)?;
+            Ok(((), vec![entry]))
+        })?;
+        for file in screenshots {
+            file.commit();
+        }
+    }
+    Ok(())
+}
