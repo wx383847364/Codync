@@ -248,14 +248,22 @@ export class BotStore extends BotSending {
     this.patchBot(bot, { fastMode })
   }
 
-  /** The roster as the user dragged it, top first: shown at once, then saved on the host. */
+  /** 将侧栏新顺序填回原名单对应位置，保留暂时未显示的 Bot 槽位。 */
   reorder(ids: string[]) {
-    ids.forEach((id, position) => {
+    const before = this.roster.map((bot) => bot.id)
+    const known = new Set(before)
+    const placed = [...new Set(ids.filter((id) => known.has(id)))]
+    const slots = new Set(placed)
+    let next = 0
+    // 只用有效可见行替换其自身槽位，恢复群时仍能找到原顺序。
+    const order = before.map((id) => slots.has(id) ? placed[next++] : id)
+    if (order.every((id, index) => id === before[index])) return
+    order.forEach((id, position) => {
       const bot = this.bots.get(id)
       if (bot) this.bots.set(id, { ...bot, position })
     })
     this.changed()
-    this.perform((c) => c.call('reorderBots', { ids }), true)
+    this.perform((c) => c.call('reorderBots', { ids: order }), true)
   }
 
   /** 普通删除延续现有的即时更新，彻底删除的范围由 Host 广播确认。 */

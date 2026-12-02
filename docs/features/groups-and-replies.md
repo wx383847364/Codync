@@ -52,6 +52,10 @@ quotes itself.
 | `respondPermission` | `entryId, optionId?` | Routed to `data.author`, so cards in a group reach the bot that asked. |
 | `markRead` | `botId` | Reads the chat. A no-op when nothing there is unread, so clients call it whenever a chat is on screen. `send` marks its chat read. |
 
+## Group visibility in the roster
+
+When a group is hidden, the roster omits its exclusive bots, including roles the group owns that have been removed from the current member list. A bot associated with another visible group stays in the roster. The lead keeps its entry. Restoring the group uses each bot’s own hidden preference. This projection uses the existing synchronized group and member fields.
+
 ## How a group answers (`host/src/chat/group.rs`)
 
 A persistent `deliveries` row is the sole dispatch authority. Each room has one runner,

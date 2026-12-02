@@ -58,6 +58,26 @@ private func rosterBot(_ id: String, pinned: Bool = false, lead: Bool = false, h
     })
 }
 
+/// 隐藏和恢复群只改变成员行的展示，手动隐藏的 Bot 仍由原入口恢复。
+@MainActor @Test func hiddenGroupsHideTheirExclusiveBots() throws {
+    let hiddenGroup = try JSONDecoder().decode(Bot.self, from: Data(
+        #"{"id":"group","kind":"group","hidden":true,"members":["own","shared","manual","lead"],"groupSessionOwnedMembers":["detached"]}"#.utf8
+    ))
+    let otherGroup = try JSONDecoder().decode(Bot.self, from: Data(
+        #"{"id":"other","kind":"group","members":["shared"]}"#.utf8
+    ))
+    let items = try [hiddenGroup, otherGroup, rosterBot("own"), rosterBot("shared"),
+                     rosterBot("manual", hidden: true), rosterBot("lead", lead: true), rosterBot("detached")]
+    let (store, done) = rosterStore(items)
+    defer { done() }
+    #expect(Set(store.sidebarRoster.map(\.id)) == Set(["other", "shared", "lead"]))
+    #expect(store.roster.map(\.id).contains("own"))
+    #expect(store.hiddenBots.map(\.id).contains("group"))
+    #expect(!store.hiddenBots.map(\.id).contains("own"))
+    store.bots[hiddenGroup.id]?.hidden = false
+    #expect(Set(store.sidebarRoster.map(\.id)) == Set(["group", "other", "own", "shared", "lead", "detached"]))
+}
+
 @Test func sectionsListPinnedBotsThenSectionsByNameThenTheRest() throws {
     let roster = try [
         rosterBot("p", pinned: true, section: "Work"),

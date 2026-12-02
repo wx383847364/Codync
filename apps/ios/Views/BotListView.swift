@@ -150,11 +150,12 @@ struct BotListView: View {
         }
     }
 
+    /// 用实际可见行计算列表和群成员归属。
     var body: some View {
         let roster = accounts.roster.filter { shownIDs.contains($0.ref.computerId) }
         let lines = self.lines
         let parents = Dictionary(uniqueKeysWithValues: shownStores.map { store in
-            (store.computer.id, RosterSection.memberParents(in: store.roster))
+            (store.computer.id, RosterSection.memberParents(in: store.sidebarRoster))
         })
         let branches = Dictionary(grouping: lines.compactMap { line -> RosterItem? in
             guard case let .bot(item, _) = line, item.projectBranch != nil else { return nil }

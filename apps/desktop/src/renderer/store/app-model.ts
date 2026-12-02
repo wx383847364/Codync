@@ -180,6 +180,11 @@ export class AppModel extends Observable {
     return this.botsOnEveryComputer((store) => store.roster)
   }
 
+  /** 按电脑汇总实际可见的侧栏行，供树形显示和导航。 */
+  get sidebarRoster(): RosterItem[] {
+    return this.botsOnEveryComputer((store) => store.sidebarRoster)
+  }
+
   /** Every computer's bots hidden from the roster, computer by computer, by name. */
   get hiddenBots(): RosterItem[] {
     return this.botsOnEveryComputer((store) => store.hiddenBots)

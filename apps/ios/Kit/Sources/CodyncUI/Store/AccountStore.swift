@@ -96,11 +96,11 @@ public final class AccountStore {
 
     // MARK: derived
 
-    /// Every computer's visible bots, computer by computer, each in its roster order.
+    /// 按电脑汇总实际出现在侧栏的会话。
     public var roster: [RosterItem] {
         computers.flatMap { computer -> [RosterItem] in
             guard let store = stores[computer.id] else { return [] }
-            return store.roster.map {
+            return store.sidebarRoster.map {
                 RosterItem(ref: BotReference(accountId: accountId, computerId: computer.id, botId: $0.id), bot: $0, computer: store.computer)
             }
         }

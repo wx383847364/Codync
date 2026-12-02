@@ -6,14 +6,14 @@ import { foldsAfterRename, rosterGroups, rosterLines, sameRosterGroup, sectionRe
 import type { BotStore } from './bot-store'
 import type { AppModel, BotRef } from './app-model'
 
-/** Device-local section ordering and folding, matching the iPhone roster. */
+/** 使用设备本地的项目顺序和折叠设置展示可见侧栏行。 */
 export function useComputerRoster(app: AppModel, shown: Set<string>) {
   const order = useModel(app.computerOrder).ids
   const [collapsed, setCollapsed] = usePref(prefs.collapsedComputers)
   const [sectionOrders, setSectionOrders] = usePref(prefs.rosterSectionOrder)
   const [folded, setFolded] = usePref(prefs.collapsedRosterSections)
   const computers = orderedComputers(app.computers, order)
-  const sections = computerSections(computers.filter((c) => shown.has(c.id)), app.roster)
+  const sections = computerSections(computers.filter((c) => shown.has(c.id)), app.sidebarRoster)
     .map((section) => ({ ...section, store: app.store(section.computer.id) }))
     .filter((section): section is typeof section & { store: BotStore } => section.store !== null)
   const grouped = sections.length > 1
@@ -36,11 +36,11 @@ export function useComputerRoster(app: AppModel, shown: Set<string>) {
     toggleFold(name: string) {
       setFolded(toggled(folded, name))
     },
-    /** Renames or removes (null) a section on `store`'s computer; a folded one stays folded under its new name, on this device, unless the host refuses. */
+    /** 用当前侧栏的项目顺序重命名或移除项目，并维护本地折叠状态。 */
     renameSection(store: BotStore, from: string, to: string | null) {
       const orders = prefs.rosterSectionOrder.get()
       const oldOrder = orders[store.computer.id] ?? []
-      const displayed = rosterGroups(store.roster.map((bot) => ({ bot })), [], oldOrder).map((group) => group.name)
+      const displayed = rosterGroups(store.sidebarRoster.map((bot) => ({ bot })), [], oldOrder).map((group) => group.name)
       const newOrder = renamedSectionOrder(displayed, from, sectionRename(from, to).to)
       setSectionOrders({ ...orders, [store.computer.id]: newOrder })
       // Read now: a name dialog saves after the render that built its menu.

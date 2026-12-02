@@ -227,18 +227,42 @@ public final class BotStore {
         return nil
     }
 
-    /// Roster order: the lead, pinned bots, then where the user dragged them, then most recent activity.
-    public var roster: [Bot] {
-        bots.values.filter { !$0.hidden }.sorted {
+    /// 隐藏群时收起专属成员，共享成员仍可在其他可见群下显示。
+    private var rosterBots: [Bot] {
+        var hiddenMembers: Set<String> = []
+        var visibleMembers: Set<String> = []
+        for group in bots.values where group.kind == "group" {
+            // 已从成员列表移出的专属角色仍跟随拥有它的群。
+            let members = group.members + (group.stage?.ownedMembers ?? group.groupSessionOwnedMembers ?? [])
+            if group.hidden {
+                hiddenMembers.formUnion(members)
+            } else {
+                visibleMembers.formUnion(members)
+            }
+        }
+        // 保持领队入口及单独隐藏的设置独立于群的展示状态。
+        return bots.values.filter { bot in
+            !bot.hidden && (bot.kind == "group" || bot.lead || !hiddenMembers.contains(bot.id) || visibleMembers.contains(bot.id))
+        }
+    }
+
+    /// 群成员选择等入口使用手动可见名单，沿用置顶和最近活动顺序。
+    public var roster: [Bot] { orderedRoster(bots.values.filter { !$0.hidden }) }
+
+    /// 实际展示的侧栏行包括可见群中的共享成员。
+    public var sidebarRoster: [Bot] { orderedRoster(rosterBots) }
+
+    /// 为两个入口使用相同的置顶、位置和活动排序。
+    private func orderedRoster(_ items: [Bot]) -> [Bot] {
+        items.sorted {
             if $0.band != $1.band { return $0.band < $1.band }
             if $0.position != $1.position { return $0.position < $1.position }
             return $0.lastAt > $1.lastAt
         }
     }
 
-    /// The visible bots run more than one agent, so the roster marks each with its agent's logo. Not before
-    /// `hello`: it names the logos, and without it every badge would be the same generic one.
-    public var mixesAgents: Bool { hello != nil && bots.values.filter { !$0.hidden }.mixesAgents }
+    /// 只用实际出现在侧栏的 Bot 判断是否需要标记不同 Agent。
+    public var mixesAgents: Bool { hello != nil && rosterBots.mixesAgents }
 
     /// Every section on this computer by name, hidden and pinned bots' too (a row's "Move to section").
     public var sections: [String] { RosterSection.sorted(Set(bots.values.compactMap(\.section))) }

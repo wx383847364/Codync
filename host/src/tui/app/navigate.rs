@@ -320,10 +320,9 @@ impl App {
     pub(super) fn reorder_bot(&mut self, d: isize) {
         use super::roster::{RosterLine, roster_lines};
 
-        let roster = self.roster();
-        let Some(i) = self.selected.as_ref().and_then(|s| roster.iter().position(|b| &b.id == s)) else { return };
-        let source = roster[i];
-        let lines = roster_lines(&roster, &self.folded);
+        let visible = self.sidebar_roster();
+        let Some(source) = visible.iter().find(|bot| self.selected.as_deref() == Some(bot.id.as_str())) else { return };
+        let lines = roster_lines(&visible, &self.folded);
         // 从渲染所用的行选出同级根节点，顺序与侧栏的呈现一致。
         let peers: Vec<_> = lines
             .iter()
@@ -340,6 +339,9 @@ impl App {
             .collect();
         let Some(from) = peers.iter().position(|bot| bot.id == source.id) else { return };
         let Some(peer) = from.checked_add_signed(d).and_then(|to| peers.get(to)) else { return };
+        // 保存顺序时保留暂时随群收起的成员的位置。
+        let roster = self.roster();
+        let Some(i) = roster.iter().position(|bot| bot.id == source.id) else { return };
         let Some(j) = roster.iter().position(|bot| bot.id == peer.id) else { return };
         let mut ids: Vec<String> = roster.iter().map(|b| b.id.clone()).collect();
         ids.swap(i, j);

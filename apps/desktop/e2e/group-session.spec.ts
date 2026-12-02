@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { homedir, tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
-import { api, attach, sandbox, typeMessage } from './sandbox.ts'
+import { api, attach, openGeneralSettings, sandbox, typeMessage } from './sandbox.ts'
 
 type Group = { id: string; name: string; members: string[] }
 type Prompt = { sessionId: string; prompt: { text: string }[] }
@@ -489,6 +489,59 @@ test('capacity handoffs continue the original group dispatch in a new session', 
     for (const id of ids) await api(page, 'deleteBot', { botId: id }).catch(() => {})
     await browser.close()
     rmSync(workspace, { recursive: true, force: true })
+  }
+})
+
+// 从侧栏隐藏群，验证恢复时仅收起的成员重新出现。
+test('hiding a group hides exclusive bots and keeps shared and manually hidden states', async () => {
+  const { browser, page } = await attach()
+  const name = `Hide group ${Date.now()}`
+  const ids: string[] = []
+  try {
+    const members: Group[] = []
+    // 空沙盒会把首个 Bot 设为领队，独立创建它以免影响群成员用例。
+    for (const role of ['Standalone', 'Exclusive', 'Shared', 'Manually hidden']) {
+      const { bot } = await api<{ bot: Group }>(page, 'createBot', {
+        name: `${name} ${role}`, backend: 'custom', command: 'unused', skills: [], connectors: [],
+      })
+      members.push(bot)
+      ids.unshift(bot.id)
+    }
+    const [standalone, exclusive, shared, manuallyHidden] = members as [Group, Group, Group, Group]
+    await api(page, 'updateBot', { id: manuallyHidden.id, hidden: true })
+    const { bot: source } = await api<{ bot: Group }>(page, 'createBot', {
+      name, kind: 'group', members: [exclusive.id, shared.id, manuallyHidden.id], section: name,
+    })
+    ids.unshift(source.id)
+    const { bot: other } = await api<{ bot: Group }>(page, 'createBot', {
+      name: `${name} Other`, kind: 'group', members: [shared.id], section: name,
+    })
+    ids.unshift(other.id)
+    /** 在这个项目内查找特定 ID 的可见行，避免同名机器人造成误判。 */
+    const row = (bot: Group) => page.locator(`[data-roster-row$="/${bot.id}"]`)
+    await row(source).locator('..').getByRole('button', { name: 'Expand stage members' }).click()
+    await expect(row(exclusive)).toBeVisible()
+    await row(source).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Hide from sidebar' }).click()
+    await expect(row(source)).toHaveCount(0)
+    await expect(row(exclusive)).toHaveCount(0)
+    await expect(row(standalone)).toBeVisible()
+    await row(other).locator('..').getByRole('button', { name: 'Expand stage members' }).click()
+    await expect(row(shared)).toBeVisible()
+
+    await openGeneralSettings(page)
+    await page.locator('.settings-row').filter({ has: page.getByText(name, { exact: true }) })
+      .getByRole('button', { name: 'Unhide' }).click()
+    await page.locator('.settings-close').getByRole('button', { name: 'Close' }).click()
+    await expect(row(source)).toBeVisible()
+    const expand = row(source).locator('..').getByRole('button', { name: 'Expand stage members' })
+    if (await expand.isVisible()) await expand.click()
+    await expect(row(exclusive)).toBeVisible()
+    await expect(row(manuallyHidden)).toHaveCount(0)
+  } finally {
+    // 只清理本用例创建的沙盒成员和群。
+    for (const botId of ids) await api(page, 'deleteBot', { botId }).catch(() => {})
+    await browser.close()
   }
 })
 

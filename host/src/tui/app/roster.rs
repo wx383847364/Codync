@@ -262,8 +262,7 @@ fn step(lines: &[RosterLine<'_>], selected: Option<&Bot>, delta: isize) -> Optio
 const NOT_IN_A_SECTION: &str = "This bot isn't in a section";
 
 impl App {
-    /// Roster order: the lead, pinned bots, then sections by name, then bots in none; inside each,
-    /// where the user put them, then most recent (same as the phone).
+    /// 按领队、置顶、项目及活动顺序列出手动可见的 Bot，供成员选择等入口使用。
     pub fn roster(&self) -> Vec<&Bot> {
         let mut v: Vec<&Bot> = self.bots.values().filter(|b| !b.hidden).collect();
         v.sort_by_cached_key(|&b| {
@@ -275,6 +274,28 @@ impl App {
         v
     }
 
+    /// 侧栏随群收起独用的 Bot，同时保留可见群的共享成员和领队。
+    pub fn sidebar_roster(&self) -> Vec<&Bot> {
+        let mut hidden_members = HashSet::new();
+        let mut visible_members = HashSet::new();
+        for group in self.bots.values().filter(|bot| bot.group) {
+            let members = if group.hidden { &mut hidden_members } else { &mut visible_members };
+            let owned = group.stage.as_ref().map_or(&group.group_session_owned_members, |stage| &stage.owned_members);
+            // 专属角色可能已从正式成员名单移除，但侧栏仍跟随其归属群。
+            members.extend(group.members.iter().chain(owned).map(String::as_str));
+        }
+        self.roster()
+            .into_iter()
+            .filter(|bot| {
+                // 共享成员仍可在其他可见群中出现。
+                bot.group
+                    || bot.lead
+                    || !hidden_members.contains(bot.id.as_str())
+                    || visible_members.contains(bot.id.as_str())
+            })
+            .collect()
+    }
+
     /// Every section on this computer once (hidden and pinned bots' too), in the roster's order.
     fn section_names(&self) -> Vec<&str> {
         let mut names: Vec<&str> = self.bots.values().filter_map(|b| b.section.as_deref()).collect();
@@ -283,15 +304,15 @@ impl App {
         names
     }
 
-    /// j/k in the roster: the next shown bot, a folded section counting as one.
+    /// j/k 在实际侧栏行之间移动，折叠项目计作一行。
     pub(super) fn move_bot(&mut self, delta: isize) {
-        let Some(id) = step(&roster_lines(&self.roster(), &self.folded), self.bot(), delta) else { return };
+        let Some(id) = step(&roster_lines(&self.sidebar_roster(), &self.folded), self.bot(), delta) else { return };
         self.select(&id);
     }
 
-    /// The bot key `n` (from 0 for `1`) selects: the n-th stop, a folded section being one (its first bot).
+    /// 数字键按实际侧栏停靠点选择，折叠项目使用首行。
     pub(super) fn stop_at(&self, n: usize) -> Option<String> {
-        let lines = roster_lines(&self.roster(), &self.folded);
+        let lines = roster_lines(&self.sidebar_roster(), &self.folded);
         stops(&lines).get(n).map(|&(_, id)| id.to_owned())
     }
 
@@ -327,14 +348,13 @@ impl App {
         }
     }
 
-    /// A click on section `name`'s label: folds or unfolds it. Opened, its first bot takes the cursor
-    /// (where j/k land), so the list doesn't scroll back to a bot elsewhere and leave it off screen.
+    /// 展开项目后在实际侧栏中选中其第一个可见根行。
     pub(super) fn click_section(&mut self, name: &str) {
         self.toggle_fold(name);
         if self.folded.contains(name) {
             return;
         }
-        let roster = self.roster();
+        let roster = self.sidebar_roster();
         // 展开项目后聚焦第一条可见根行。
         if let Some(id) = roster_lines(&roster, &self.folded).iter().find_map(|line| match line {
             RosterLine::Bot(bot) if bot.shown_section() == Some(name) => Some(bot.id.clone()),
@@ -422,6 +442,35 @@ mod tests {
     fn add(app: &mut App, id: &str, pinned: bool, section: Option<&str>, last_at: i64, unread: i64) {
         let v = json!({"id": id, "pinned": pinned, "section": section, "lastAt": last_at, "unread": unread});
         app.bots.insert(id.into(), Bot::parse(&v).expect("a bot with an id parses"));
+    }
+
+    /// 隐藏群会收起独用及已移出的专属 Bot，共享和领队仍可见。
+    #[tokio::test]
+    async fn group_hide_restores_only_bots_hidden_with_the_group() {
+        let mut app = test_app();
+        for id in ["exclusive", "shared", "detached", "manual", "lead"] {
+            add(&mut app, id, false, None, 0, 0);
+        }
+        app.bots.get_mut("manual").unwrap().hidden = true;
+        app.bots.get_mut("lead").unwrap().lead = true;
+        for bot in [
+            json!({"id":"hidden","kind":"group","hidden":true,"members":["exclusive","shared","manual","lead"],
+                "groupSessionOwnedMembers":["detached"]}),
+            json!({"id":"visible","kind":"group","members":["shared"]}),
+        ] {
+            let group = Bot::parse(&bot).unwrap();
+            app.bots.insert(group.id.clone(), group);
+        }
+        assert_eq!(
+            app.sidebar_roster().iter().map(|bot| bot.id.as_str()).collect::<HashSet<_>>(),
+            HashSet::from(["shared", "lead", "visible"])
+        );
+        assert!(app.roster().iter().any(|bot| bot.id == "exclusive"));
+        app.bots.get_mut("hidden").unwrap().hidden = false;
+        assert_eq!(
+            app.sidebar_roster().iter().map(|bot| bot.id.as_str()).collect::<HashSet<_>>(),
+            HashSet::from(["exclusive", "shared", "detached", "lead", "hidden", "visible"])
+        );
     }
 
     /// The roster as text: labels, `▾ name (bots)` or `▸ name (bots) unread`, bot ids.

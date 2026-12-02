@@ -304,8 +304,9 @@ extension BotStore {
     /// 按当前可见项目树枝上下移动，群成员不占用项目列表的排序位置。
     public func move(_ botId: String, by offset: Int) {
         guard let bot = bots[botId] else { return }
-        let parents = RosterSection.memberParents(in: roster)
-        var peers = roster.filter {
+        let visible = sidebarRoster
+        let parents = RosterSection.memberParents(in: visible)
+        var peers = visible.filter {
             parents[$0.id] == nil && $0.stage?.archivedAt == nil && $0.isRosterPeer(of: bot)
                 && (bot.pinned || $0.isGroup == bot.isGroup)
         }.map(\.id)

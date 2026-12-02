@@ -57,6 +57,23 @@ internal fun rosterLines(roster: List<Bot>, folded: Set<String>, order: List<Str
     }
 }
 
+/** 从侧栏收起隐藏群的专属 Bot，同时保留共享成员和领队入口。 */
+internal fun sidebarRoster(bots: List<Bot>): List<Bot> {
+    val hiddenMembers = mutableSetOf<String>()
+    val visibleMembers = mutableSetOf<String>()
+    for (group in bots) {
+        if (group.deleted || group.kind != "group") continue
+        val members = if (group.hidden) hiddenMembers else visibleMembers
+        members.addAll(group.members)
+        // 被移出成员列表的专属角色仍跟随拥有它的群。
+        members.addAll(group.stage?.ownedMembers ?: group.groupSessionOwnedMembers)
+    }
+    // 单独隐藏的设置始终优先，恢复群时不会解除它。
+    return roster(bots.filter { bot ->
+        bot.kind == "group" || bot.lead || bot.id !in hiddenMembers || bot.id in visibleMembers
+    })
+}
+
 /** 为每位成员选择唯一侧栏归属，活跃群优先，每层先取专属再取共享成员。 */
 internal fun rosterMemberParents(bots: List<Bot>): Map<String, String> = buildMap {
     val groups = bots.filter { it.kind == "group" }.sortedWith(compareBy<Bot> { it.createdAt }.thenBy { it.id })

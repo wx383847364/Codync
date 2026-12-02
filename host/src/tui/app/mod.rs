@@ -427,10 +427,10 @@ impl App {
         }
     }
 
-    /// Drops expired toasts and keeps the viewed bot marked read.
+    /// 选择首个侧栏会话，持续维护提示和会话已读状态。
     pub fn tick(&mut self) {
         if self.selected.is_none()
-            && let Some(id) = self.roster().first().map(|b| b.id.clone())
+            && let Some(id) = self.sidebar_roster().first().map(|b| b.id.clone())
         {
             self.selected = Some(id);
         }
