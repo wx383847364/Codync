@@ -126,6 +126,8 @@ pub enum Event {
     WindowRecovery,
     RemoteScreenOpened,
     ScreenTakenOver,
+    #[cfg(target_os = "macos")]
+    CodexVisualTest,
     ConnectorInstalled,
     ConnectorsImported,
     BotsImported,
@@ -231,6 +233,8 @@ impl Event {
             Self::WindowRecovery => "window_recovery",
             Self::RemoteScreenOpened => "remote_screen_opened",
             Self::ScreenTakenOver => "screen_taken_over",
+            #[cfg(target_os = "macos")]
+            Self::CodexVisualTest => "codex_visual_test",
             Self::ConnectorInstalled => "connector_installed",
             Self::ConnectorsImported => "connectors_imported",
             Self::BotsImported => "bots_imported",

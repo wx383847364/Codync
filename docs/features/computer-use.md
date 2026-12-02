@@ -1,10 +1,16 @@
 # Computer use
 
-Bots with **Use the computer** on get the built-in `computer` MCP server (`codync-host mcp computer`, `host/src/mcp.rs`). Every agent sees the same server; the host lists its tools and runs every call (`computerTools`, `computerCall`, loopback only), so Codync's rules apply whatever the harness:
+Bots with **Use the computer** on get the built-in `computer` MCP server (`codync-host mcp computer`, `host/src/mcp.rs`). The host lists its tools for the requesting bot and runs every call (`computerTools`, `computerCall`, loopback only), so Codync's rules apply whatever the harness:
 
 - One bot at a time. While a phone has taken over Remote screen, bots may only use tools that look.
 - `type_login` types a saved login only into its own site or app, and a password only into a password field. The agent never sees the value.
 - The harness's own approval rules still apply to each call.
+
+## Codex App visual tests on macOS
+
+A bot configured for Codex with **Use the computer** enabled gets `run_visual_test`. When the ChatGPT desktop app is installed on the Host Mac, the Host submits the complete test in a local Codex chat using Codync Screen's Accessibility grant. The app uses its own Computer Use or built-in Browser and returns the verdict and a screenshot. The Host posts the verdict and screenshot as a message and a file in the chat that requested the test, including group chats.
+
+The bot uses the normal driver for visual tests only if the Host confirms that the desktop app is missing. The bot can still use the existing tools for ordinary desktop actions. A failed app launch, denied permissions, or a missing report shows as blocked. The App can display its own prompts for sign-in, app access, or approvals. The Host waits a little over three minutes after submission for the report. If you stop the turn, take over from your phone, or turn off the remote screen, the Host withdraws the test’s permission to continue. The test prompt tells the App to check that signal between actions. An action already underway can finish, and you can stop the run directly from the App’s test chat. The same applies if the check outlasts the report window.
 
 ## Computer access setup
 

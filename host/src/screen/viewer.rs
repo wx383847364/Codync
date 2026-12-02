@@ -1,6 +1,6 @@
 //! Phones viewing the screen: prepared WebRTC sessions, offers, takeover and the on/off switch.
 
-use super::{Control, KV_ENABLED, Screen, Viewer, ViewerState};
+use super::{KV_ENABLED, Screen, Viewer, ViewerState};
 use crate::LockExt;
 use crate::hub::Hub;
 use anyhow::{Context, Result, anyhow, bail};
@@ -169,12 +169,19 @@ impl Screen {
         removed
     }
 
+    /// 手机接管时立即撤回 App 视觉任务的协作标记。
     pub fn takeover(&self, on: bool) {
-        self.control.locked().user = on;
+        let mut control = self.control.locked();
+        control.user = on;
+        #[cfg(target_os = "macos")]
+        if on && let Some(run) = control.codex_visual.as_mut() {
+            run.stop("The user took over the screen while the Codex App was running.");
+        }
+        drop(control);
         self.emit();
     }
 
-    /// Only callable from this computer (see `api/devices.rs`).
+    /// 仅本机能切换远程屏幕；关掉时清理查看者和 Codync 输入占用。
     pub async fn set_enabled(&self, store: &crate::store::Store, on: bool) -> Result<()> {
         if on && cfg!(windows) {
             anyhow::bail!("Remote screen isn't available on Windows yet.");
@@ -182,6 +189,10 @@ impl Screen {
         store.kv_set(KV_ENABLED, if on { "1" } else { "0" })?;
         *self.enabled.locked() = Some(on);
         if !on {
+            #[cfg(target_os = "macos")]
+            if let Some(run) = self.control.locked().codex_visual.as_mut() {
+                run.stop("Remote screen was turned off while the Codex App was running.");
+            }
             let link = self.link.locked().clone();
             if let Some(link) = link
                 && let Err(error) = link.request("closeAll", json!({})).await
@@ -189,7 +200,10 @@ impl Screen {
                 tracing::warn!(error = format!("{error:#}"), "couldn't close screen sessions");
             }
             self.sessions.locked().clear();
-            *self.control.locked() = Control::default();
+            // App 在独立进程中执行；在派发结束前保留它的占用状态。
+            let mut control = self.control.locked();
+            control.user = false;
+            control.agent = None;
         }
         self.emit();
         Ok(())

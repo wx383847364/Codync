@@ -32,6 +32,8 @@
 //! (`input-fast` unordered for moves, `input` reliable): `move`, `click`, `drag`, `scroll`,
 //! `text`, `key` in display points, plus `down`/`up` for touch drags and `clipboard {text}`.
 
+#[cfg(target_os = "macos")]
+mod codex_visual;
 mod computer;
 mod cua;
 mod helper;
@@ -42,7 +44,7 @@ mod protocol;
 mod signaling;
 mod viewer;
 
-pub use computer::{computer, computer_tools};
+pub use computer::{VISUAL_TEST, computer, computer_tools};
 pub use helper::serve_helpers;
 #[cfg(target_os = "linux")]
 pub use helper::supervise_linux_helper;
@@ -72,12 +74,19 @@ const KV_ENABLED: &str = "screen_enabled";
 struct Control {
     /// The phone took over: bots may only look.
     user: bool,
+    #[cfg(target_os = "macos")]
+    codex_visual: Option<codex_visual::VisualRun>,
     /// The bot using the computer, and when it last did.
     agent: Option<(String, Instant)>,
 }
 
 impl Control {
+    /// 返回仍占用屏幕的 Bot，委托 App 的检查占用整个检查周期。
     fn active_agent(&self) -> Option<&str> {
+        #[cfg(target_os = "macos")]
+        if let Some(run) = &self.codex_visual {
+            return Some(&run.bot);
+        }
         self.agent.as_ref().filter(|(_, t)| t.elapsed() < AGENT_HOLD).map(|(b, _)| b.as_str())
     }
 }
