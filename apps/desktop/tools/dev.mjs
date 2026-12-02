@@ -206,6 +206,19 @@ async function stopWorktree(worktree) {
   }
 }
 
+/** 删除沙盒时容忍 Finder 写入元数据；若只删了一部分，则恢复归属供下次重试。 */
+function removeSandbox(s) {
+  try {
+    rmSync(s.home, { recursive: true, maxRetries: 5, retryDelay: 120 })
+  } catch (error) {
+    const record = join(s.home, 'sandbox.json')
+    if (lstatSync(s.home, { throwIfNoEntry: false })?.isDirectory() && !existsSync(record)) {
+      publishRecord(record, { worktree: s.worktree, port: s.port })
+    }
+    throw error
+  }
+}
+
 /** 列出新旧沙盒，或只清理已退出且没有工作树的沙盒；定向收尾失败时返回非零状态。 */
 async function listAndPrune() {
   const worktree = flags.worktree && resolve(flags.worktree)
@@ -223,7 +236,7 @@ async function listAndPrune() {
     try {
       const account = await deleteTestAccount(s.name, taskRepo).catch(notDeleted('its Clerk test account'))
       const simulator = await deleteSimulators(s.name).catch(notDeleted('its simulator'))
-      rmSync(s.home, { recursive: true })
+      removeSandbox(s)
       const extras = [account && 'its Clerk test account', simulator && `its simulator "${sandboxSimulator(s.name)}"`].filter(Boolean)
       console.log(`Deleted the sandbox ${s.name} (${s.home})${extras.map((e) => ` and ${e}`).join('')}`)
       if (!account && !secretKey(taskRepo)) console.log(`  Without CODYNC_CLERK_SECRET_KEY its Clerk test account could not be checked.`)

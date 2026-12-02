@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, realpathSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
-import { join, relative, resolve, sep } from 'node:path'
+import { basename, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { repositoryPaths } from '../apps/desktop/tools/sandbox-paths.ts'
@@ -80,7 +80,9 @@ function checkWorktree(worktree, branch, head) {
   // 逐文件检查未知的忽略项，测试报告和本机凭据继续保留。
   const excluded = [...buildOutputs, ...generatedFiles].map((output) => `:(exclude,literal)${output}`)
   const retained = git(worktree, 'ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', '.', ...excluded)
-    .split('\0').filter(Boolean)
+    .split('\0').filter((path) => path && !(
+      basename(path) === '.DS_Store' && lstatSync(join(worktree, path), { throwIfNoEntry: false })?.isFile()
+    ))
   if (retained.length) throw new Error(`Worktree has local files outside known build outputs:\n${retained.join('\n')}`)
   return true
 }
@@ -177,6 +179,9 @@ function finish(directory, worktree, branch) {
 
 /** 只回收空任务目录，用户放在其中的验收材料原样保留。 */
 function removeIfEmpty(directory) {
+  // Finder 可能在浏览过程中写入此文件；只丢弃系统元数据，其他内容交给 rmdir 判定。
+  const finder = join(directory, '.DS_Store')
+  if (lstatSync(finder, { throwIfNoEntry: false })?.isFile()) unlinkSync(finder)
   try {
     rmdirSync(directory)
   } catch (error) {
