@@ -7,6 +7,14 @@ released version's section; a version without one gets the PRs' "What's New: And
 else a generic "Bug fixes and improvements" line. Delete old sections.
 -->
 
+## 2.57.0
+
+### zh-Hant
+- 在原聊天查看機器人的桌面與瀏覽器測試結果和截圖。
+
+### en-US
+- See bot desktop and browser test results and screenshots in the original chat.
+
 ## 2.56.0
 
 ### zh-Hant
