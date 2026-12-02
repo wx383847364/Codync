@@ -8,7 +8,9 @@ pub(crate) mod handoff;
 pub(crate) mod member_session;
 pub use completion::Guidance;
 mod pause;
+pub(super) mod review;
 pub(crate) use pause::DeliveryControl;
+pub(crate) use review::{PRODUCE, REVIEW};
 #[cfg(test)]
 mod tests;
 
@@ -73,6 +75,15 @@ pub struct Delivery {
     pub last_error: Option<String>,
 }
 
+/// 容量检查与写入共用事务，正式验收和普通派工使用同一上限。
+fn task_capacity(db: &Connection, source: Option<&str>) -> Result<bool> {
+    let (global, sender): (i64, i64) = db.query_row(
+        "SELECT COUNT(*),COALESCE(SUM(source_bot_id=?1),0) FROM deliveries WHERE kind='task' AND status IN ('queued','claimed','started','paused')",
+        [source], |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    Ok(global < 64 && sender < 16)
+}
+
 /// 投递与查询索引同库建立；单调序号通过保留全部投递行计算，不受 UUID 排序影响。
 pub(super) fn schema(c: &Connection) -> Result<()> {
     // 先建立覆盖新旧消息来源的唯一索引，再替换旧索引，升级时始终保有去重约束。
@@ -92,6 +103,7 @@ pub(super) fn schema(c: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS delivery_room ON deliveries(room_id,status,room_seq);
         CREATE INDEX IF NOT EXISTS delivery_batch ON deliveries(batch_root_id,kind,status);
         CREATE INDEX IF NOT EXISTS delivery_pending ON deliveries(status,room_id);")?;
+    review::schema(c)?;
     Ok(())
 }
 
@@ -204,9 +216,20 @@ fn insert(c: &Connection, delivery: &Delivery) -> Result<Delivery> {
 
 /// 删除群或成员时在调用方事务内取消投递，并刷新仍存在群的状态卡。
 pub(super) fn cancel_for_deletion(c: &Connection, id: &str) -> Result<(Vec<Delivery>, Vec<Entry>)> {
-    let changed=c.prepare(&format!("SELECT {COLS} FROM deliveries WHERE (room_id=?1 OR target_bot_id=?1 OR source_bot_id=?1) AND status IN ('queued','claimed','started','paused')"))?
+    let changed = c.prepare(&format!("SELECT {COLS} FROM deliveries
+        WHERE (room_id=?1 OR target_bot_id=?1 OR source_bot_id=?1 OR EXISTS(
+          SELECT 1 FROM group_review_tasks r JOIN deliveries p ON p.id=r.producer
+          WHERE (r.producer=deliveries.id OR r.reviewer=deliveries.id)
+            AND (?1=p.target_bot_id OR ?1=json_extract(r.record,'$.config.leader') OR ?1=json_extract(r.record,'$.config.reviewer'))))
+        AND status IN ('queued','claimed','started','paused')"))?
         .query_map([id],row)?.collect::<rusqlite::Result<Vec<_>>>()?;
-    c.execute("UPDATE deliveries SET status='cancelled',finished_at=?2,last_error='群或成员已删除' WHERE (room_id=?1 OR target_bot_id=?1 OR source_bot_id=?1) AND status IN ('queued','claimed','started','paused')",params![id,now_ms()])?;
+    let at = now_ms();
+    let mut cancel =
+        c.prepare("UPDATE deliveries SET status='cancelled',finished_at=?2,last_error='群或成员已删除' WHERE id=?1")?;
+    for delivery in &changed {
+        // 使用同一事务选中的 ID，确保删除实际或待派验收成员都会取消关联投递。
+        cancel.execute(params![delivery.id, at])?;
+    }
     let mut live = Vec::new();
     let mut cards = Vec::new();
     for delivery in &changed {
@@ -283,12 +306,15 @@ pub(super) fn cancel_in_transaction(
     include_host: bool,
 ) -> Result<(Vec<Delivery>, Vec<Entry>)> {
     let reason = cancellation.detail();
-    let mut changed = c.prepare(&format!("SELECT {COLS} FROM deliveries WHERE room_id=?1 AND (?2 IS NULL OR target_bot_id=?2 OR source_bot_id=?2) AND (?3 OR source_kind!=?4) AND status IN ('queued','claimed','started','paused')"))?
+    let mut changed = c.prepare(&format!("SELECT {COLS} FROM deliveries WHERE room_id=?1 AND (?2 IS NULL OR target_bot_id=?2 OR source_bot_id=?2 OR EXISTS(SELECT 1 FROM group_review_tasks r JOIN deliveries producer ON producer.id=r.producer
+         WHERE (r.producer=deliveries.id OR r.reviewer=deliveries.id) AND
+            (?2=producer.target_bot_id OR ?2=json_extract(r.record,'$.config.leader') OR ?2=json_extract(r.record,'$.config.reviewer')))) AND (?3 OR source_kind!=?4) AND status IN ('queued','claimed','started','paused')"))?
         .query_map(params![room,target,include_host,DIRECT],row)?.collect::<rusqlite::Result<Vec<_>>>()?;
     let at = now_ms();
-    c.execute("UPDATE deliveries SET status='cancelled',last_error=?3,finished_at=?4 WHERE room_id=?1 AND (?2 IS NULL OR target_bot_id=?2 OR source_bot_id=?2) AND (?5 OR source_kind!=?6) AND status IN ('queued','claimed','started','paused')",params![room,target,reason,at,include_host,DIRECT])?;
+    let mut cancel = c.prepare("UPDATE deliveries SET status='cancelled',last_error=?2,finished_at=?3 WHERE id=?1")?;
     // 返回已提交语义的快照，调用方只在成功提交后通知这些稳定身份。
     for delivery in &mut changed {
+        cancel.execute(params![delivery.id, reason, at])?;
         delivery.status = Status::Cancelled;
         delivery.finished_at = Some(at);
         delivery.last_error = Some(reason.to_owned());
@@ -328,7 +354,7 @@ impl Store {
         Ok(self
             .db
             .locked()
-            .prepare(&format!("SELECT {COLS} FROM deliveries WHERE room_id=? AND status='queued' ORDER BY room_seq"))?
+            .prepare(&format!("SELECT {COLS} FROM deliveries WHERE room_id=? AND status='queued' AND NOT (source_kind IN ('review_produce','review_verify','review_escalate') AND EXISTS(SELECT 1 FROM deliveries source WHERE source.id=deliveries.source_execution_id AND source.status IN ('queued','claimed','started','paused'))) ORDER BY room_seq"))?
             .query_map([room], row)?
             .collect::<rusqlite::Result<_>>()?)
     }
@@ -452,9 +478,7 @@ impl Store {
                 "来源投递已结束"
             );
         }
-        let (global, sender): (i64,i64) = tx.query_row("SELECT COUNT(*),COALESCE(SUM(source_bot_id=?1),0) FROM deliveries WHERE kind='task' AND status IN ('queued','claimed','started','paused')",
-            [&request.source_bot_id], |r| Ok((r.get(0)?,r.get(1)?)))?;
-        ensure!(global < 64 && sender < 16, "群派工容量已满 (全局 64，每成员 16)");
+        ensure!(task_capacity(&tx, request.source_bot_id.as_deref())?, "群派工容量已满 (全局 64，每成员 16)");
         let delivery = insert(&tx, request)?;
         let card = completion::card(&tx, &delivery)?;
         tx.commit()?;
@@ -470,7 +494,12 @@ impl Store {
             return Ok((None, vec![]));
         }
         ensure!(!super::bots::stage_closed(&tx, &delivery.room_id)?, "Restore or reopen the stage to send work.");
-        if !eligible(&tx, &delivery.room_id, bot, delivery.source_bot_id.as_deref())? {
+        if review::wait_for_source(&tx, &delivery)? {
+            return Ok((None, vec![]));
+        }
+        if !eligible(&tx, &delivery.room_id, bot, delivery.source_bot_id.as_deref())?
+            || !review::eligible_review(&tx, &delivery)?
+        {
             tx.execute("UPDATE deliveries SET status='cancelled',finished_at=?2,last_error='已不在群内' WHERE id=?1 AND status='queued'", params![id,now_ms()])?;
             let mut cards = vec![completion::card(&tx, &delivery)?];
             cards.extend(handoff::discard(&tx, &delivery)?);
@@ -526,7 +555,7 @@ impl Store {
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some(d) = get(&tx, id)? else { return Ok((false, vec![])) };
         ensure!(!super::bots::stage_closed(&tx, &d.room_id)?, "Restore or reopen the stage to send work.");
-        if !eligible(&tx, &d.room_id, bot, d.source_bot_id.as_deref())? {
+        if !eligible(&tx, &d.room_id, bot, d.source_bot_id.as_deref())? || !review::eligible_review(&tx, &d)? {
             bail!("已不在群内");
         }
         // 同一 actor 的受控 fallback 仍属于本次执行；重启 actor 无法领取 started。
@@ -608,15 +637,16 @@ impl Store {
             return Ok((existing, card));
         }
         if d.kind == Kind::Task {
-            let (global,sender):(i64,i64)=tx.query_row("SELECT COUNT(*),COALESCE(SUM(source_bot_id=?1),0) FROM deliveries WHERE kind='task' AND status IN ('queued','claimed','started','paused')",[&d.source_bot_id],|r|Ok((r.get(0)?,r.get(1)?)))?;
-            ensure!(global < 64 && sender < 16, "群派工容量已满 (全局 64，每成员 16)");
+            ensure!(task_capacity(&tx, d.source_bot_id.as_deref())?, "群派工容量已满 (全局 64，每成员 16)");
         }
+        let previous = d.clone();
         d.parent_id = Some(d.id.clone());
         d.id = uuid::Uuid::new_v4().to_string();
         d.attempt += 1;
         d.idempotency_key = None;
         d.status = Status::Queued;
         let d = insert(&tx, &d)?;
+        review::bind_retry(&tx, &previous, &d)?;
         let card = completion::card(&tx, &d)?;
         tx.commit()?;
         Ok((d, card))

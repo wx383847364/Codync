@@ -94,6 +94,7 @@ pub async fn serve(bot: String, port: u16, server: Server) -> Result<()> {
                 list.push(crate::chat::skills::tool());
                 list.extend(crate::dev_servers::tools());
                 list.extend(crate::local_tasks::tools());
+                list.extend(crate::group_review::tools());
                 list.push(receipts::tool());
             }
             ("codync-chat", crate::chat::outbox::INSTRUCTIONS, tools)
@@ -210,6 +211,9 @@ async fn call(port: u16, token: &str, bot: &str, group_session: Option<&str>, pa
         }
         Server::Chat if params["name"] == crate::local_tasks::START => {
             ("chatCall", crate::chat::manage::APPROVAL_TIMEOUT + Duration::from_secs(10))
+        }
+        Server::Chat if params["name"].as_str().is_some_and(|name| crate::group_review::TOOLS.contains(&name)) => {
+            ("chatCall", crate::group_review::SCAN_TIMEOUT + Duration::from_secs(10))
         }
         Server::Chat => ("chatCall", Duration::from_secs(if params["name"] == "send_file" { 70 } else { 30 })),
         Server::Team => ("teamCall", Duration::from_secs(30)),

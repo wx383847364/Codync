@@ -260,7 +260,7 @@ impl Hub {
     }
 
     /// 中断通知使用已提交的稳定 ID，接收者只停止匹配的执行或上下文维护。
-    pub(super) fn stop_delivery_turns(&self, deliveries: &[Delivery]) {
+    pub(crate) fn stop_delivery_turns(&self, deliveries: &[Delivery]) {
         for delivery in deliveries.iter().filter(|delivery| !delivery.is_host_task()) {
             let _ = self.send_cmd(
                 &delivery.target_bot_id,

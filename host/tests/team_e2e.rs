@@ -559,3 +559,216 @@ async fn group_purge_removes_owned_data_and_keeps_both_forms_of_copy() {
         db.query_row("SELECT config FROM bots WHERE id=?", [legacy["id"].as_str().unwrap()], |row| row.get(0)).unwrap();
     assert_eq!(serde_json::from_str::<Value>(&legacy_config).unwrap()["members"], json!([shared]));
 }
+
+/// 在普通群和阶段群经 HTTP、ACP 和 stdio MCP 完成交付，旧客户端可从相同卡片打开结论。
+#[tokio::test]
+async fn group_review_runs_in_both_room_types_without_a_producer_callback() {
+    let mut host = Host::start().await;
+    let mut ids = Vec::new();
+    for name in ["ReviewLead", "Producer", "Independent"] {
+        let bot = host
+            .call("createBot", json!({"name":name,"backend":"opencode","connectors":[],"skills":[],"notify":false}))
+            .await;
+        ids.push(bot["bot"]["id"].as_str().unwrap().to_owned());
+    }
+    let [leader, producer, reviewer]: [String; 3] = ids.try_into().unwrap();
+    let source = host
+        .call("createBot", json!({"kind":"group","name":"Formal review","members":[leader,producer,reviewer]}))
+        .await["bot"]
+        .clone();
+    let db = rusqlite::Connection::open(host.home.join("codync.db")).unwrap();
+    let roles = [leader.clone(), producer.clone(), reviewer.clone()]
+        .iter()
+        .map(|id| {
+            let rev: i64 = db.query_row("SELECT config_rev FROM bots WHERE id=?1", [id], |row| row.get(0)).unwrap();
+            json!({"botId":id,"sourceRev":rev,"description":"Verify the requested change"})
+        })
+        .collect::<Vec<_>>();
+    let stage = host
+        .call(
+            "createStageGroup",
+            json!({"botId":source["id"],"requestId":uuid::Uuid::new_v4().to_string(),"leaderId":leader,
+        "name":"Formal review stage","referencePrevious":true,"goal":"Review a change","acceptance":"Verify the output","roles":roles}),
+        )
+        .await["bot"]
+        .clone();
+
+    let project = host.home.canonicalize().unwrap().join("fixture-git");
+    std::fs::create_dir(&project).unwrap();
+    let git = |args: &[&str]| {
+        let result = std::process::Command::new("git").current_dir(&project).args(args).output().unwrap();
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    };
+    let file = project.join("content.txt");
+    std::fs::write(&file, "original\n").unwrap();
+    git(&["init", "-q"]);
+    git(&["add", "content.txt"]);
+    git(&[
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=review@example.test",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "initial",
+    ]);
+    for (index, group) in [source, stage].into_iter().enumerate() {
+        let room = group["id"].as_str().unwrap();
+        let members = group["members"].as_array().unwrap();
+        let agent = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/team_agent.py");
+        let mut paths = Vec::new();
+        for (role, id) in members.iter().enumerate() {
+            let path = host.home.join(format!("formal-agent-{index}-{role}"));
+            std::fs::create_dir(&path).unwrap();
+            host.call(
+                "updateBot",
+                json!({"id":id,"backend":"custom","cwd":path,"command":common::python_agent(&agent)}),
+            )
+            .await;
+            paths.push(path);
+        }
+        let write = |path: &std::path::Path, script: Value| {
+            std::fs::create_dir_all(path).unwrap();
+            std::fs::write(path.join("review-script.json"), script.to_string()).unwrap();
+        };
+        write(
+            &paths[0],
+            json!({"tool":"start_review_task","payload":{"producer":members[1],"checks":["Check content"],"files":[file]}}),
+        );
+        write(
+            &paths[1],
+            json!({"tool":"submit_review_delivery","payload":{"summary":"@Independent review","evidence":[]},
+            "write":{"path":file,"text":format!("delivery {index}\n")},"share":paths[1].join("proof.txt"),"retransmit":true,"after":"hold","reply":"@ReviewLead duplicate raw reply"}),
+        );
+        write(
+            &paths[2],
+            json!({"tool":"submit_review_verdict","payload":{"outcome":"passed","summary":"@Producer verified","evidence":[],"unverified":[]},
+            "retransmit":true,"useAuthorization":true,"reply":"@Producer duplicate raw reply"}),
+        );
+        host.call(
+            "setGroupReview",
+            json!({"roomId":room,"config":{"leader":members[0],"producers":[members[1]],
+            "reviewer":members[2],"worktree":project}}),
+        )
+        .await;
+        let (left, right) = tokio::join!(
+            host.call(
+                "postGroupReviewTask",
+                json!({"roomId":room,"clientNonce":"review-1","text":"Prepare accepted change"})
+            ),
+            host.call(
+                "postGroupReviewTask",
+                json!({"roomId":room,"clientNonce":"review-1","text":"Prepare accepted change"})
+            )
+        );
+        assert_eq!(left["entry"]["id"], right["entry"]["id"]);
+        let delivery = host.wait_for(room, |e| e["data"]["review"]["state"] == "awaitingReview").await;
+        assert!(!paths[2].join("review-response.json").exists(), "验收必须等待制作回合退出");
+        if index == 1 {
+            // Host 崩溃时验收已提交 SQLite，但制作回合仍未退出。
+            restart_group_host(&mut host).await;
+        }
+        std::fs::write(paths[1].join("review-release"), "").unwrap();
+        let verdict = host.wait_for(room, |e| e["data"]["review"]["outcome"] == "passed").await;
+        let history = host.call("history", json!({"botId":room})).await;
+        let accepted = history["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| {
+                entry["data"]["deliveryRows"]
+                    .as_array()
+                    .is_some_and(|rows| rows.iter().any(|row| row["targetBotId"] == members[2]))
+            })
+            .count();
+        assert_eq!(accepted, 1, "并发重传只产生一张验收卡");
+        assert_eq!(finals(&history).len(), 3, "只发布共享证据、正式交付和正式验收");
+        assert_eq!(delivery["data"]["files"][0]["name"], "proof.txt");
+        // 已加载和冷历史从同一结果读取可下载文件。
+        let preview = host.call("groupDeliveryResult", json!({"roomId":room,"resultId":delivery["id"]})).await;
+        assert_eq!(preview["evidence"]["data"]["files"], delivery["data"]["files"]);
+        let downloaded = host
+            .call("readFile", json!({"entryId":delivery["id"],"fileId":delivery["data"]["files"][0]["id"],"offset":0}))
+            .await;
+        assert!(downloaded["data"].is_string());
+        assert!(verdict["data"]["text"].as_str().unwrap().contains("Prepare accepted change"));
+        assert_eq!(verdict["data"]["author"], members[2]);
+        let count = |index: usize| std::fs::read_to_string(paths[index].join("prompts.jsonl")).unwrap().lines().count();
+        assert_eq!(count(1), 1, "通过后不新增制作人回合");
+        let prompt = std::fs::read_to_string(paths[2].join("prompts.jsonl")).unwrap();
+        assert!(
+            prompt.contains("Check content")
+                && prompt.contains("removed")
+                && !prompt.contains("Authoritative delivery ledger")
+        );
+        assert_eq!(delivery["data"]["review"]["changedFiles"].as_array().unwrap().len(), 1);
+        host.wait_for(room, |e| {
+            e["data"]["deliveryRows"].as_array().is_some_and(|rows| {
+                rows.iter().any(|row| row["resultId"] == verdict["id"] && row["status"] == "completed")
+            })
+        })
+        .await;
+        if index == 0 {
+            // 普通群中的越界文件由实际制作回合创建，验收人始终不启动。
+            let outside = project.join("not-on-the-list.txt");
+            write(
+                &paths[1],
+                json!({"tool":"submit_review_delivery","payload":{"summary":"Unexpected file","evidence":[]},
+                "write":{"path":outside,"text":"outside"}}),
+            );
+            host.call(
+                "postGroupReviewTask",
+                json!({"roomId":room,"clientNonce":"review-2","text":"Detect unauthorized file","strictFiles":true}),
+            )
+            .await;
+            let blocked = host.wait_for(room, |e| e["data"]["review"]["category"] == "out_of_scope").await;
+            assert!(blocked["data"]["text"].as_str().unwrap().contains("not-on-the-list.txt"));
+            assert_eq!(count(2), 1);
+            std::fs::remove_file(&outside).unwrap();
+            // 同样的额外文件在默认策略下会展示给独立验收人，且可以接受。
+            host.call(
+                "postGroupReviewTask",
+                json!({"roomId":room,"clientNonce":"review-3","text":"Assess another required file"}),
+            )
+            .await;
+            let warning = host.wait_for(room, |e| e["data"]["review"]["fileWarning"].is_string()).await;
+            assert!(warning["data"]["text"].as_str().unwrap().contains("not-on-the-list.txt"));
+            host.wait_for(room, |e| {
+                e["data"]["review"]["outcome"] == "passed"
+                    && e["data"]["text"].as_str().is_some_and(|text| text.contains("Assess another required file"))
+            })
+            .await;
+            let prompt = std::fs::read_to_string(paths[2].join("prompts.jsonl")).unwrap();
+            assert!(
+                prompt.contains("whether those extra changes were necessary")
+                    && prompt.contains("fileWarning")
+                    && prompt.contains("not-on-the-list.txt")
+            );
+            std::fs::remove_file(outside).unwrap();
+        } else {
+            // 独立验收使用交付时的固定状态，验收期间的后续工作使“通过”转为阻塞。
+            std::fs::remove_file(paths[1].join("review-release")).unwrap();
+            write(
+                &paths[1],
+                json!({"tool":"submit_review_delivery","payload":{"summary":"Before drift","evidence":[]},
+                "write":{"path":file,"text":"before drift"},"after":"hold"}),
+            );
+            host.call(
+                "postGroupReviewTask",
+                json!({"roomId":room,"clientNonce":"review-2","text":"Detect snapshot drift"}),
+            )
+            .await;
+            host.wait_for(room, |e| {
+                e["data"]["review"]["state"] == "awaitingReview"
+                    && e["data"]["text"].as_str().is_some_and(|text| text.contains("Before drift"))
+            })
+            .await;
+            std::fs::write(&file, "after drift").unwrap();
+            std::fs::write(paths[1].join("review-release"), "").unwrap();
+            let blocked = host.wait_for(room, |e| e["data"]["review"]["outcome"] == "blocked").await;
+            assert!(blocked["data"]["text"].as_str().unwrap().contains("请重新交付"));
+        }
+    }
+}

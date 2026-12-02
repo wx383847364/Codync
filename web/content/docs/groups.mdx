@@ -28,6 +28,14 @@ On desktop, iPhone, and Android, select the group title and look below the membe
 
 The token total uses recorded input and output tokens for this group, including separately reported input cache reads and writes. Reasoning tokens are not added separately because they can already be part of the reported output. Its share compares that total with the usage recorded across all conversations on the same Host. **Partial usage records** means older activity or some agent usage reports are missing.
 
+## Request a formal review
+
+The Host owner enables formal review for a group through its local API. On the Host computer, run `codync-host send --bot "Group name" --review "Task and acceptance requirements"`. The lead registers the expected files and checks. When the producer submits the work, the Host warns about detected extra files in the group and sends the result to an independent reviewer.
+
+Add `--strict-files` when the task has a fixed file list. In that mode, the Host blocks delivery if it finds extra file changes. The group sees a summary so the lead can decide what to do next. The Host checks Git-visible files and explicitly configured paths.
+
+On desktop and iPhone, choose **View result** on the assignment to read the verdict and evidence. In the terminal, open **Member activity** and press Enter on **View result**.
+
 ## Start an independent task
 
 - **Desktop:** right-click the group in the sidebar and choose **Create new group session**.

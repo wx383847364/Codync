@@ -215,6 +215,11 @@ The Host records `stopped_message_resent` with `outcome` (`sent` or `failed`)
 and `category` (`accepted`, `source_unavailable`, or `submission_failed`).
 The event carries only those two fields.
 
+Formal group review reports `group_review_outcome` with `outcome` and, when
+available, `failure_category`. It reports no room, participant, task, path,
+summary, evidence or file data. Provider usage stays in the existing local
+turn records.
+
 Group context events: `group_context_prepared` (`outcome`, protected/background estimated
 tokens, background budget, nullable reported context used/size) and
 `group_context_compacted` (`outcome`: confirmed/unconfirmed/failed/cancelled/timeout,

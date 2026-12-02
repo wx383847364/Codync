@@ -89,8 +89,9 @@ pub(super) fn card(c: &Connection, d: &Delivery) -> Result<Entry> {
             .as_array()
             .and_then(|rows| rows.iter().find(|row| row["deliveryId"] == delivery.id));
         let result_delivery = old.and_then(|row| row["resultDeliveryId"].as_str()).unwrap_or(&delivery.id);
-        let result = if matches!(delivery.status, Status::Completed | Status::Failed) {
-            visible_result(c, &delivery.room_id, result_delivery, delivery.status == Status::Failed)?
+        let structured = super::review::structured(c, delivery)?;
+        let result = if structured || matches!(delivery.status, Status::Completed | Status::Failed) {
+            visible_result(c, &delivery.room_id, result_delivery, !structured && delivery.status == Status::Failed)?
         } else {
             None
         };
@@ -292,6 +293,24 @@ impl Store {
             tx.commit()?;
             return Ok(entries);
         }
+        // 正式交付和验收由工具发布。模型回合只结算执行，避免重复发布或把正文当成 @ 派工。
+        let (status, text, detail) = if matches!(d.source_kind.as_str(), super::PRODUCE | super::REVIEW) {
+            if super::review::structured(&tx, &d)? {
+                (
+                    if status == Status::NoReply { Status::Completed } else { status },
+                    None,
+                    if status == Status::NoReply { None } else { detail },
+                )
+            } else {
+                (
+                    if status == Status::Completed { Status::NoReply } else { status },
+                    None,
+                    detail.or(Some("需要结构化提交才能交付或验收")),
+                )
+            }
+        } else {
+            (status, text, detail)
+        };
         let changed = tx.execute("UPDATE deliveries SET status=?2,finished_at=?3,last_error=?4 WHERE id=?1 AND status IN ('claimed','started')",
             params![id,wire(&status),now_ms(),detail])?;
         let deleted: bool =

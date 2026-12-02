@@ -139,6 +139,47 @@ def compact(request):
     send({"id": request["id"], "result": {"stopReason": "cancelled" if cancel.is_set() else "end_turn"}})
 
 
+def formal_review(request, text, script):
+    """通过真实 MCP 提交群内验收，保留回执并允许测试控制回合退出时机。"""
+    match = re.search(r'Context delivery ID: ([^ .]+)\.|contextDeliveryId "([^"]+)"', text)
+    assert match, text
+    args = {"contextDeliveryId": match[1] or match[2], "payload": script["payload"]}
+    if "write" in script:
+        pathlib.Path(script["write"]["path"]).write_text(script["write"]["text"], encoding="utf-8")
+    if "share" in script:
+        path = pathlib.Path(script["share"])
+        path.write_text("immutable review evidence", encoding="utf-8")
+        response = mcp_call("chat", "send_file", {"path": str(path)})
+        assert not response.get("isError"), response
+        history = mcp_call("memory", "search_history", {"contextDeliveryId": args["contextDeliveryId"], "kind": "messages", "query": path.name})
+        response = json.loads(history["content"][0]["text"])
+        assert len(response["results"]) == 1, response
+        args["payload"]["evidence"] = [response["results"][0]["id"]]
+    if script.get("useAuthorization"):
+        auth = re.search(r'"authorizationId":"([^"]+)"', text)
+        assert auth, text
+        args["payload"]["evidence"] = [auth[1]]
+    if script.get("before") == "hold":
+        pathlib.Path("review-held").touch()
+        while not pathlib.Path("review-release").exists() and not cancel.wait(0.02):
+            pass
+    if script.get("retransmit"):
+        # 两个 MCP 请求并发进入同一个真实回合，回执与验收卡都必须唯一。
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            left = pool.submit(mcp_call, "chat", script["tool"], args)
+            right = pool.submit(mcp_call, "chat", script["tool"], args)
+            response = left.result()
+            assert response == right.result(), response
+    else:
+        response = mcp_call("chat", script["tool"], args)
+    pathlib.Path("review-response.json").write_text(json.dumps(response), encoding="utf-8")
+    if script.get("after") == "hold":
+        while not pathlib.Path("review-release").exists() and not cancel.wait(0.02):
+            pass
+    update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": script.get("reply", "(pass)")}})
+    send({"id": request["id"], "result": {"stopReason": "cancelled" if cancel.is_set() else "end_turn"}})
+
+
 # 真实 ACP 回合夹具：读取有限派工步骤并通过真实 MCP 服务发出任务。
 def prompt(request):
     """在当前会话模拟委派、分页读取与取消，不访问真实模型或账户。"""
@@ -148,6 +189,10 @@ def prompt(request):
         log.write(json.dumps(text) + "\n")
     with open("prompt-requests.jsonl", "a") as log:
         log.write(json.dumps(request["params"]) + "\n")
+    review = pathlib.Path("review-script.json")
+    if review.exists():
+        formal_review(request, text, json.loads(review.read_text()))
+        return
     # 文件引用 E2E 直接读取 Host 提交的路径，并把选中的文件内容回给真实客户端。
     if re.search(r"(?m)^READ_WORKSPACE_FILE ", text):
         attached = re.search(r"(?m)^\[Attached files — read them from these paths\]\n- (.+)$", text)

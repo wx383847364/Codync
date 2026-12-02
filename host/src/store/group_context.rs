@@ -21,6 +21,7 @@ pub(crate) struct Snapshot {
     pub pending: Vec<deliveries::Delivery>,
     pub plans: Vec<Entry>,
     pub recent: Vec<Entry>,
+    pub private_review: Option<String>,
 }
 
 /// 只允许当前群的消息，隐藏 trace 不因为提供了 ID 就变成可读历史。
@@ -210,6 +211,9 @@ impl Store {
                 entry.data["contextBatchRootId"] = serde_json::to_value(delivery.batch_root_id)?;
             }
         }
+        // 当前回合的目标与成员资格已核对，才允许加载验收材料。
+        let private_review =
+            (d.source_kind == deliveries::REVIEW).then(|| deliveries::review::private_material(&tx, &d)).transpose()?;
         tx.commit()?;
         Ok(Snapshot {
             delivery: d,
@@ -223,6 +227,7 @@ impl Store {
             pending,
             plans,
             recent,
+            private_review,
         })
     }
 }

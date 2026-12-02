@@ -62,6 +62,8 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
                 crate::chat::fallbacks::call(hub, bot, name, &b["arguments"]).await?
             } else if crate::chat::artifacts::TOOLS.contains(&name) {
                 crate::chat::artifacts::call(hub, bot, name, b["groupSession"].as_str(), &b["arguments"]).await?
+            } else if crate::group_review::TOOLS.contains(&name) {
+                crate::group_review::call(hub, bot, b["groupSession"].as_str(), name, &b["arguments"]).await?
             } else if matches!(name, crate::local_tasks::LIST | crate::local_tasks::START) {
                 crate::local_tasks::call(hub, bot, b["groupSession"].as_str(), name, &b["arguments"]).await?
             } else if crate::dev_servers::TOOLS.contains(&name) {
@@ -266,6 +268,21 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
             .await??;
             json!({"items": items})
         }
+        "setGroupReview" => {
+            crate::group_review::configure(
+                hub,
+                str_arg(&b, "roomId")?,
+                b.get("config").context("config is required")?.clone(),
+            )
+            .await?
+        }
+        "postGroupReviewTask" => crate::group_review::authorize(
+            hub,
+            str_arg(&b, "roomId")?,
+            str_arg(&b, "clientNonce")?,
+            str_arg(&b, "text")?,
+            b.get("strictFiles").cloned().map(serde_json::from_value::<bool>).transpose()?.unwrap_or_default(),
+        )?,
         "groupLocalTasks" => crate::local_tasks::catalog(hub, str_arg(&b, "roomId")?).await?,
         "runGroupLocalTask" => {
             crate::local_tasks::start_direct(
@@ -376,7 +393,13 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
                                     d.room_id == room
                                         && (d.status == crate::store::deliveries::Status::Completed
                                             || (d.status == crate::store::deliveries::Status::Failed
-                                                && entry.data["localTask"] == true))
+                                                && entry.data["localTask"] == true)
+                                            || (entry.data["review"].is_object()
+                                                && matches!(
+                                                    d.source_kind.as_str(),
+                                                    crate::store::deliveries::PRODUCE
+                                                        | crate::store::deliveries::REVIEW
+                                                )))
                                 })
                             })
                         })
@@ -391,6 +414,12 @@ pub(super) async fn call(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value
                         && file.data["removed"] != true
                         && file.data["deliveryId"] == entry.data["deliveryId"]
                 });
+            // 验收证据附在已鉴权结果上，复用现有客户端的历史下载入口。
+            let evidence = evidence.or_else(|| {
+                (entry.data["review"].is_object()
+                    && entry.data["files"].as_array().is_some_and(|files| !files.is_empty()))
+                .then(|| entry.clone())
+            });
             let mut result = json!({"entry":entry});
             if let Some(evidence) = evidence {
                 result["evidence"] = json!(evidence);

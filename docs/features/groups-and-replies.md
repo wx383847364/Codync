@@ -39,6 +39,8 @@ quotes itself.
 | `stageDetails` | `{botId}` | Reads stage, delivery counts and pending items, handoff content, and the restorable first draft. |
 | `changeStage` | `{botId, action, markdown?, evidence?, previousVersion?, version?}` | `saveHandoff` writes an immutable Markdown snapshot. `accept` binds acceptance to its file ID. `close` and `reopen` control admissions. |
 | `groupWorkspaceUsage` | `{roomId}` | Returns each current member’s Codync-managed workspace size, a combined total, and shared-member markers. Directory paths are returned only for local calls. |
+| `setGroupReview` | `{roomId, config: {leader, producers, reviewer, worktree?, monitored?} \| null}` | Local Host only. Enable one room or disable it with `null`. Paths are absolute. A project configuration points to the root of a Git worktree. |
+| `postGroupReviewTask` | `{roomId, clientNonce, text, strictFiles?}` | Local Host only. An explicit request sends the task to the configured lead. Omitting `strictFiles` uses warnings. |
 | `stageUsage` | `{botId}` | Reads local delivery, attempt, observed ACP prompt, confirmed new session and process counts, provider-reported totals by backend/model, and coverage. |
 | `updateBot` | `{id, name?, members?, pinned?, hidden?, section?}` | A group can't become a bot or the reverse. `section`: a name, or `null` for none. |
 | `deleteBot` | `botId` | A group's bots stay. A deleted bot leaves its groups. |
@@ -55,6 +57,53 @@ quotes itself.
 ## Group visibility in the roster
 
 When a group is hidden, the roster omits its exclusive bots, including roles the group owns that have been removed from the current member list. A bot associated with another visible group stays in the roster. The lead keeps its entry. Restoring the group uses each bot’s own hidden preference. This projection uses the existing synchronized group and member fields.
+
+## Formal group review
+
+Ordinary and stage groups can opt in separately on the computer running the Host.
+Send `POST /api/setGroupReview` to the authenticated loopback API, using the group's
+ID and the IDs of its lead, producers and independent reviewer. For example, on a
+default local installation, replace the example IDs and absolute path before running:
+
+```sh
+printf 'Authorization: Bearer %s\n' "$(cat ~/.codync/token)" |
+  curl --fail-with-body --header @- --json \
+  '{"roomId":"group-id","config":{"leader":"lead-id","producers":["producer-id"],"reviewer":"reviewer-id","worktree":"/path/to/project"}}' \
+  http://127.0.0.1:19222/api/setGroupReview
+```
+
+Omit `worktree` for a discussion group. Send `"config": null` to disable the group.
+On a Dev host, use that host's data directory and port. Dispatch from the same computer
+with `codync-host send --bot "Group name" --review "Task and acceptance requirements"`.
+Add `--strict-files` only when the assignment requires an exact file list.
+A configured lead can call
+`start_review_task` from a user-authorized turn with the producer, acceptance
+items and expected file paths. The Host records the file policy from the user request. Project tasks compare the Git HEAD, index and
+Git-visible file fingerprints plus any monitored directories. Discussion tasks
+omit the worktree and use an empty file list. One formal task can be active in
+a Git worktree at a time.
+
+The producer calls `submit_review_delivery` with a summary and visible room
+message IDs for evidence. By default, the Host lists detected changes outside the
+expected files on the result and sends the task to the independent reviewer after
+the producer's turn. The reviewer decides whether the extra changes are necessary. Long file lists are summarized
+with counts, while the fixed snapshot retains the complete set.
+A request with `strictFiles: true` blocks that delivery and reports the extra files.
+When other work may be changing the same checkout, review in a separate worktree.
+The review uses the original batch and standard cards. The reviewer gets
+the checks, bounded file changes and evidence references, and may retrieve room
+history on demand. The reviewer submits `submit_review_verdict` with the outcome,
+evidence and unchecked items. A passing verdict also rechecks the delivery
+snapshot. A scan that cannot verify the files, for example because it encounters
+an unsupported link, reports a scan failure. The lead can read blocked or adverse
+results in the group and receives a separate assignment when queue capacity allows.
+
+Each structured tool takes `contextDeliveryId` and a `payload`. Identical
+submissions return the original receipt. Changed submissions require a newly
+authorized round. Stop, pause, member removal and config updates invalidate
+stale tool calls. A formal verdict and the execution card's completion are
+independently recorded. Ordinary sends and unregistered assignments keep their
+existing behavior.
 
 ## How a group answers (`host/src/chat/group.rs`)
 

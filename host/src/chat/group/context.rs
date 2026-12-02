@@ -68,6 +68,20 @@ pub(crate) fn delivery_prompt(
     previous: Option<&SentContext>,
 ) -> Result<Prepared> {
     let snapshot = hub.store.group_context(&delivery.id, &me.id)?;
+    if delivery.source_kind == crate::store::deliveries::REVIEW {
+        let text = snapshot.private_review.as_deref().ok_or_else(|| anyhow!("验收材料不可读"))?;
+        let prompt = crate::group_review::review_prompt(delivery, text);
+        return Ok(Prepared {
+            protected_estimate: estimate(&prompt),
+            prompt,
+            // 独立验收每次使用完整材料，且没有供普通群聊复用的正文。
+            delta: None,
+            sent: SentContext::default(),
+            shown: vec![],
+            background_estimate: 0,
+            cutoff: snapshot.cutoff,
+        });
+    }
     let me = snapshot.members.iter().find(|m| m.id == me.id).ok_or_else(|| anyhow!("成员不存在"))?;
     assemble(hub, &snapshot, me, previous)
 }
@@ -78,6 +92,11 @@ fn assemble(hub: &Hub, s: &Snapshot, me: &BotConfig, previous: Option<&SentConte
     // 未配置本地任务的 Host 不增加群派工提示。
     if crate::service::data_dir().join("local-tasks.json").is_file() {
         out.push("If the user authorizes a registered local check, use list_local_tasks and start_local_task with this delivery ID. Once accepted, finish your turn so the Host can run it and update the original assignment. Do not wait or poll.".into());
+    }
+    if s.source.as_ref().is_some_and(|entry| entry.data[crate::group_review::AUTHORIZATION].is_string())
+        && s.delivery.kind == Kind::Speak
+    {
+        out.push(format!("The user explicitly authorized a formal group review in this message. Use start_review_task with contextDeliveryId {:?}, the producer, acceptance checks and exact absolute paths for expected files. The host applies the user's file policy from the request. Use an empty file list for a discussion group. Once registered, finish with (pass).", s.delivery.id));
     }
     if is_member_mention(s) {
         // 点名需要可见回应；确认收悉不必反向点名，也不能扩大原任务授权。

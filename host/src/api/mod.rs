@@ -75,7 +75,10 @@ pub async fn dispatch(hub: &Arc<Hub>, caller: &Caller, method: &str, b: Value) -
             | "routineCall"
             | "composioCall"
     );
-    if let Some(bot) = b["botId"].as_str().filter(|_| scoped_tool || connector_call) {
+    // 验收工具自己在事务内校验真实回合，并支持已提交的只读幂等回执。
+    let review_tool =
+        method == "chatCall" && b["name"].as_str().is_some_and(|name| crate::group_review::TOOLS.contains(&name));
+    if let Some(bot) = b["botId"].as_str().filter(|_| (scoped_tool && !review_tool) || connector_call) {
         let active = if scoped_tool {
             hub.team.scoped_delivery(bot, b["groupSession"].as_str())?
         } else {

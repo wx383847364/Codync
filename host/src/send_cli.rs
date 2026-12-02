@@ -27,6 +27,12 @@ pub struct SendArgs {
     /// Message words, joined by spaces; mutually exclusive with --file.
     #[arg(value_name = "TEXT", num_args = 1.., required_unless_present = "file", conflicts_with = "file")]
     text: Vec<String>,
+    /// Dispatch a formal review to an enabled local group.
+    #[arg(long, conflicts_with_all = ["wait", "reply_to"])]
+    review: bool,
+    /// Block delivery when files outside the agreed list changed.
+    #[arg(long, requires = "review", num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+    strict_files: Option<bool>,
     /// Wait for the turn that answers the message to end, and print its reply (not for group chats).
     #[arg(long)]
     wait: bool,
@@ -170,6 +176,7 @@ pub async fn run(args: SendArgs) -> Result<()> {
     Ok(())
 }
 
+/// 复核使用显式本机请求，普通文本与同名技能沿用常规发送。
 async fn execute(args: &SendArgs) -> Result<Exit, Failure> {
     // A file or stdin read blocks: off the async workers.
     let (file, words) = (args.file.clone(), args.text.clone());
@@ -184,16 +191,27 @@ async fn execute(args: &SendArgs) -> Result<Exit, Failure> {
     if args.wait && bot["kind"] == "group" {
         return Err(Failure::usage("--wait doesn't support group chats"));
     }
+    if args.review && bot["kind"] != "group" {
+        return Err(Failure::usage("--review requires a group chat"));
+    }
     let bot = bot["id"].as_str().unwrap_or_default();
     let started = Instant::now();
     if args.wait {
         feed.track(bot);
     }
-    let mut body = json!({"botId": bot, "text": text, "clientNonce": uuid::Uuid::new_v4().to_string()});
+    let nonce = uuid::Uuid::new_v4().to_string();
+    let (method, mut body) = if args.review {
+        (
+            "postGroupReviewTask",
+            json!({"roomId":bot,"text":text,"clientNonce":nonce,"strictFiles":args.strict_files.unwrap_or_default()}),
+        )
+    } else {
+        ("send", json!({"botId":bot,"text":text,"clientNonce":nonce}))
+    };
     if let Some(id) = &args.reply_to {
         body["replyTo"] = id.as_str().into();
     }
-    let answer = send(&base, &token, &body).await?;
+    let answer = send(&base, &token, method, &body).await?;
     let mut report = Report::accepted(bot, &answer["entry"], started)?;
     if args.wait
         && let Err(e) = wait::reply(args, &token, &mut feed, &mut report).await
@@ -211,13 +229,12 @@ async fn execute(args: &SendArgs) -> Result<Exit, Failure> {
     Ok(report.emit(args, &token))
 }
 
-/// Sends the message. The host keeps one message per `clientNonce`, so one whose answer never came back (the host was
-/// restarting, or the connection dropped) is sent again with the same nonce; one the host refused is not.
-async fn send(base: &str, token: &str, body: &Value) -> Result<Value, Failure> {
+/// 响应丢失时使用相同 nonce 重试常规发送或复核派工，Host 明确拒绝时直接返回。
+async fn send(base: &str, token: &str, method: &str, body: &Value) -> Result<Value, Failure> {
     let mut attempts = 1;
     loop {
         let sent = crate::http()
-            .post(format!("{base}/api/send"))
+            .post(format!("{base}/api/{method}"))
             .bearer_auth(token)
             .json(body)
             .timeout(Duration::from_secs(20))

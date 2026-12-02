@@ -83,6 +83,8 @@ const LOCAL_ONLY: &[&str] = &[
     "setCloudUrl",
     "setApproval",
     "groupLocalTasks",
+    "setGroupReview",
+    "postGroupReviewTask",
     "runGroupLocalTask",
     // Letting the cloud assistant in is decided at the computer, never through the cloud.
     "setAssistants",

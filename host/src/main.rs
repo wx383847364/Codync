@@ -10,6 +10,7 @@ mod cloud_cli;
 mod compat;
 mod dev_servers;
 mod environment;
+mod group_review;
 mod hub;
 mod icons;
 mod import;
