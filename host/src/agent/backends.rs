@@ -24,8 +24,15 @@ pub use sign_in::{
     SignInCheck, agent_checks_off, apply_prompt_refusal, clear_prompt_refused, cli_signed_in, note_prompt_refused,
     refresh_sign_in, set_signed_in, signed_in,
 };
+pub use workbuddy::apply_process_env;
 pub(crate) use workbuddy::product as workbuddy_product;
-pub use workbuddy::{apply_process_env, move_saved_session_aside, session_proves_sign_in};
+
+/// 旧版配置使用的独立 `WorkBuddy` 后端标识。
+pub(crate) const LEGACY_WORKBUDDY: &str = "workbuddy";
+
+/// 旧 `WorkBuddy` 登录入口关闭后，指向唯一的 `CodeBuddy` 登录入口。
+pub(crate) const WORKBUDDY_SIGN_IN_RETIRED: &str =
+    "WorkBuddy sign-in has moved. Choose CodeBuddy (WorkBuddy) in the bot's Agent settings and sign in there.";
 
 pub struct Harness {
     pub id: &'static str,
@@ -94,12 +101,13 @@ pub fn installed(id: &str) -> bool {
 
 // MARK: listing + launching
 
-/// Every harness the phone can pick, installed ones first.
+/// 列出所有客户端可选的 Agent；旧 `WorkBuddy` 身份保留用于已保存的配置。
 pub fn list() -> Vec<Value> {
     let registry = registry::agents();
     let mut out: Vec<Value> = HARNESSES
         .iter()
-        .filter(|h| workbuddy::offered(h.id))
+        // 独立的 WorkBuddy 入口已合并到 CodeBuddy。
+        .filter(|h| h.id != LEGACY_WORKBUDDY)
         .map(|h| {
             let path = installed_cli(h);
             let reg = h.registry.and_then(|id| registry.iter().find(|a| a["id"] == id));

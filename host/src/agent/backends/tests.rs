@@ -106,12 +106,6 @@ fn every_harness_is_unique() {
 }
 
 #[test]
-fn workbuddy_session_does_not_prove_sign_in() {
-    assert!(!session_proves_sign_in("workbuddy"));
-    assert!(session_proves_sign_in("codebuddy"));
-}
-
-#[test]
 fn workbuddy_starts_its_lite_bundle() {
     let workbuddy = harness("workbuddy").unwrap();
     assert_eq!(workbuddy.local, Some("{bin} --serve --acp"));
@@ -164,4 +158,14 @@ fn codebuddy_preserves_default_tools_with_the_discovered_cli() {
 fn hermes_uses_native_acp() {
     let h = harness("hermes").unwrap();
     assert_eq!((h.local, h.registry, h.login), (Some("{bin} acp"), None, Some("{bin} acp --setup")));
+}
+
+/// 对所有客户端只公开统一入口，保留旧 ID 供已保存的机器人运行。
+#[test]
+fn buddy_uses_one_public_backend() {
+    let backends = list();
+    let codebuddy = backends.iter().find(|backend| backend["id"] == "codebuddy").unwrap();
+    assert_eq!(codebuddy["name"], "CodeBuddy (WorkBuddy)");
+    assert!(!backends.iter().any(|backend| backend["id"] == "workbuddy"));
+    assert!(harness("workbuddy").is_some());
 }

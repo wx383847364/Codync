@@ -11,8 +11,7 @@ pub(super) async fn refresh(acp: &Acp, session: &mut Value, env: &[(String, Stri
     ensure_default_environment(env, &product).await?;
     let info = acp.request("_codebuddy.ai/getUserInfo", json!({})).await?;
     let user = &info["userInfo"];
-    let token = crate::agent::acp::codebuddy::access_token(&info)
-        .context("Sign in to WorkBuddy from Codync to load the current model catalog")?;
+    let token = crate::agent::acp::codebuddy::access_token(&info).context(backends::WORKBUDDY_SIGN_IN_RETIRED)?;
     let url = config_url(&product)?;
     let response = fetch_catalog(url, &product, user, token).await?;
     apply_catalog(session, &response, &product)

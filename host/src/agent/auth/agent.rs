@@ -103,13 +103,10 @@ fn stderr_reason(stderr_tail: &str) -> Option<String> {
         .map(|line| (*line).to_owned())
 }
 
-/// Lets the agent sign itself in (it usually opens a browser on this computer).
+/// 发起 Agent 的 ACP 登录；已下线的 `WorkBuddy` 登录直接返回统一入口的指引。
 pub async fn authenticate(store: &Store, backend: &str, method: &str) -> Result<Value> {
-    // A saved session makes WorkBuddy log out first, and that logout cancels the login.
-    if backend == "workbuddy" {
-        tokio::task::spawn_blocking(|| backends::move_saved_session_aside("workbuddy"))
-            .await
-            .context("couldn't prepare WorkBuddy sign-in")?;
+    if backend == backends::LEGACY_WORKBUDDY {
+        bail!(backends::WORKBUDDY_SIGN_IN_RETIRED);
     }
     let Started { acp, mut inbox, .. } = start(store, backend).await?;
     let res = tokio::time::timeout(Duration::from_mins(10), sign_in(&acp, &mut inbox, method)).await;
@@ -121,8 +118,6 @@ pub async fn authenticate(store: &Store, backend: &str, method: &str) -> Result<
         Err(_) => bail!("Sign-in didn't finish within 10 minutes."),
     }
     // The browser flow finished. Ask the account again; a prompt refusal no longer overrides it.
-    // Completing `authenticate` is not itself proof: WorkBuddy still answers the next prompt
-    // with "Authentication required" when the account isn't usable.
     backends::clear_prompt_refused(backend);
     check(store, backend).await
 }

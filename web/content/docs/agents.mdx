@@ -46,8 +46,7 @@ For these agents, Codync knows the command it looks for, how to install it and h
 | Kiro CLI | `kiro-cli` | `kiro-cli login` |
 | Devin | `devin` | `devin auth login` |
 | Qoder CLI | `qodercli` | `qodercli login` |
-| CodeBuddy Code | `codebuddy` or `cbc` | run `codebuddy` |
-| WorkBuddy | the CLI inside the WorkBuddy app | sign in from Codync |
+| CodeBuddy (WorkBuddy) | `codebuddy` or `cbc` | run `codebuddy` |
 | MiniMax Code | `mcode` | `mcode login` |
 | Junie | `junie` | run `junie` |
 | Google Antigravity | `agy` | sign in from Codync with **Log in with Google** |
@@ -61,9 +60,9 @@ Signing in to Google Antigravity with `agy` in a terminal doesn't sign in the pa
 
 CodeBuddy Code keeps its built-in shell and file tools. Codync loads the tools it provides to CodeBuddy directly, including enabled connectors and desktop tools, to avoid duplicate approvals that can stop a run. Your bot’s permission settings still apply. Completed shell commands from CodeBuddy Code and WorkBuddy show their output in the tool details when the agent provides it.
 
-When the CodeBuddy Code or WorkBuddy model list includes both Hy4 flash entries, choose **Hy4 flash (Free)** to use the provider's free allowance. **Hy4 flash** is the paid entry.
+When the CodeBuddy (WorkBuddy) model list includes both Hy4 flash entries, choose **Hy4 flash (Free)** to use the provider's free allowance. **Hy4 flash** is the paid entry.
 
-WorkBuddy is separate from CodeBuddy Code. Codync runs the CLI bundled in the WorkBuddy app: `WorkBuddy AI.app` (from workbuddy.ai) or `WorkBuddy.app` (from codebuddy.cn) on macOS, or its install folder on Windows (`%LOCALAPPDATA%\Programs\WorkBuddy AI` or `WorkBuddy`). That CLI only ships WorkBuddy's lite build, so Codync starts it the way the app does. It runs on Node.js: if the computer has none, Codync offers to add its own. Codync does not install WorkBuddy, and there is no Linux build, so Codync on Linux doesn't list it. Sign in from Codync: the WorkBuddy app's login stays in the app, so this CLI asks again and opens a browser. A `codebuddy` command on your `PATH` stays CodeBuddy Code.
+Use **CodeBuddy (WorkBuddy)** in Extensions to sign in. Existing bots configured with the bundled WorkBuddy CLI retain their settings and conversations. If one asks for sign-in again, choose **CodeBuddy (WorkBuddy)** in its Agent settings.
 
 DeepSeek Harness runs its own `dsh --profile acp` mode. It has no sign-in command: it uses the DeepSeek API key saved in `dsh web`, or `DEEPSEEK_API_KEY` set in `~/.dsh/.env`. After the host or the agent restarts, a DeepSeek Harness bot carries on in the same session.
 
@@ -127,8 +126,6 @@ In the bot's settings, under **Agent**:
 - **Fast mode:** a switch shown when the agent offers it for the model. Claude Code and Codex do. CodeBuddy shows the switch only for models that confirm support, even if Fast mode was previously enabled. Type `/fast` in chats where the current session offers it.
 
 On desktop and iPhone, the collapsed Agent row summarizes the harness, model, effort and Fast mode. Expand it to access all settings. Click the harness or model to search; selecting a model closes only the search list. The refresh control is beside the search field. In the terminal, use the Agent, Model and model-option fields with the keyboard.
-
-WorkBuddy loads its model list from its official service for the account signed in through Codync. If model loading asks you to sign in, use WorkBuddy’s sign-in card in Codync; signing into the WorkBuddy desktop app alone may not sign in its CLI. Failed refreshes show an error rather than an old bundled model list.
 
 Changing the model or its options starts a new agent session; the chat history stays. Switching the bot to a different agent starts it on that agent's default model.
 

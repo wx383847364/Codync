@@ -365,6 +365,7 @@ export class BotMirror extends Observable {
   }
 }
 
+/** Host 目录未加载时保留 Agent 名称，旧 WorkBuddy 机器人仍显示原后端。 */
 export function builtInBackendName(id: string) {
   switch (id) {
     case 'claude':
@@ -377,6 +378,10 @@ export function builtInBackendName(id: string) {
       return 'Grok Build'
     case 'gemini':
       return 'Gemini CLI'
+    case 'codebuddy':
+      return 'CodeBuddy (WorkBuddy)'
+    case 'workbuddy':
+      return 'WorkBuddy'
     default:
       return trNow('Custom agent')
   }

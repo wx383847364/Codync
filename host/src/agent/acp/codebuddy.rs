@@ -2,10 +2,9 @@
 //! with the error in `_meta["codebuddy.ai/errorMessage"]`, `authenticate` posts the sign-in page on
 //! `_codebuddy.ai/authUrl`, and `_codebuddy.ai/getUserInfo` names the signed-in account.
 
-use super::{Acp, Incoming, rpc_error};
+use super::{Incoming, rpc_error};
 use anyhow::Result;
 use serde_json::{Value, json};
-use std::time::Duration;
 
 /// A `session/prompt` answer, with the error `CodeBuddy` hides in a refusal returned as that error, so a sign-in, a
 /// fallback or the agent's own words follow from it as from any other agent's error answer.
@@ -25,12 +24,6 @@ pub fn sign_in_url(incoming: &Incoming) -> Option<String> {
     let url = params["authUrl"].as_str().filter(|_| method == "_codebuddy.ai/authUrl")?;
     let url = reqwest::Url::parse(url).ok()?;
     (matches!(url.scheme(), "https" | "http") && url.has_host()).then(|| url.into())
-}
-
-/// 核验 CLI 是否持有可用的访问令牌；只有账号名称的旧登录记录不能证明已登录。
-pub async fn signed_in(acp: &Acp) -> Option<bool> {
-    let info = tokio::time::timeout(Duration::from_secs(15), acp.request("_codebuddy.ai/getUserInfo", json!({})));
-    info.await.ok()?.ok().map(|info| access_token(&info).is_some())
 }
 
 /// 兼容新旧 CLI 的令牌字段，只借用内存中的值，不向日志或客户端输出。

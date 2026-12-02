@@ -304,7 +304,7 @@ pub const HARNESSES: &[Harness] = &[
     },
     Harness {
         id: "codebuddy",
-        name: "CodeBuddy Code",
+        name: "CodeBuddy (WorkBuddy)",
         bins: &["codebuddy", "cbc"],
         local: Some("{bin} --acp"),
         registry: Some("codebuddy-code"),
@@ -314,6 +314,7 @@ pub const HARNESSES: &[Harness] = &[
         signed_in: None,
     },
     Harness {
+        // 仅供已保存的机器人和会话使用，登录及新建入口统一使用 codebuddy。
         id: "workbuddy",
         name: "WorkBuddy",
         // Its CLI is also named `codebuddy`, inside the app. PATH lookup would take CodeBuddy Code's.
@@ -321,7 +322,7 @@ pub const HARNESSES: &[Harness] = &[
         // `--serve` is what starts ACP. `--acp` selects the stdio transport.
         local: Some("{bin} --serve --acp"),
         registry: None,
-        setup: "Install WorkBuddy from https://www.workbuddy.ai and sign in from Codync.",
+        setup: super::WORKBUDDY_SIGN_IN_RETIRED,
         install: None,
         login: None,
         signed_in: None,

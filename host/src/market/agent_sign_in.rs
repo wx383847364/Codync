@@ -21,12 +21,14 @@ const BEFORE_FIRST: &str = "Needs you to sign in before your first message.";
 const NEEDED: &str = "Needs you to sign in.";
 const HOLDING: &str = "Needs you to sign in. Your message goes out again once you're signed in.";
 
+/// 为支持登录且已退出的 Agent 显示首条消息前的登录卡。
 /// A new bot whose agent isn't signed in shows its sign-in card right away, so the user signs in
 /// before writing instead of after the first message fails. The agent's own check runs in the
 /// background.
 pub fn ask_before_first_message(hub: &Arc<Hub>, cfg: &BotConfig) {
     let Some(h) = backends::harness(&cfg.backend) else { return };
-    if backends::signed_in(&cfg.backend) == Some(true) {
+    // 旧 WorkBuddy 只保留运行能力，启动前不再提示独立登录。
+    if cfg.backend == backends::LEGACY_WORKBUDDY || backends::signed_in(&cfg.backend) == Some(true) {
         return;
     }
     let (hub, bot, backend) = (hub.clone(), cfg.id.clone(), cfg.backend.clone());
@@ -55,14 +57,32 @@ async fn check(hub: &Hub, backend: &str) -> Result<Option<bool>> {
 #[cfg(test)]
 use tests::check;
 
-/// Re-checks every installed agent's sign-in; chats waiting on one that's signed in now go on.
+/// 刷新 Agent 登录状态，先关闭历史聊天里仍待处理的独立 `WorkBuddy` 登录卡。
 pub async fn refresh(hub: &Hub) {
+    if let Err(error) = cancel_workbuddy_cards(hub) {
+        tracing::warn!(%error, "couldn't close retired WorkBuddy sign-in cards");
+    }
     backends::refresh_sign_in().await;
-    for h in backends::HARNESSES.iter().filter(|h| backends::signed_in(h.id) == Some(true)) {
+    for h in backends::HARNESSES
+        .iter()
+        .filter(|h| h.id != backends::LEGACY_WORKBUDDY && backends::signed_in(h.id) == Some(true))
+    {
         if let Err(error) = agent_signed_in(hub, h.id) {
             tracing::warn!(backend = h.id, error = format!("{error:#}"), "couldn't complete the sign-in cards");
         }
     }
+}
+
+/// 关闭历史登录卡并广播新状态；保留原消息，不把它自动交给另一个 Agent。
+fn cancel_workbuddy_cards(hub: &Hub) -> Result<()> {
+    let _guard = SIGN_IN.locked();
+    for card in hub.store.pending_sign_ins(backends::LEGACY_WORKBUDDY)? {
+        let mut data = card.data;
+        data["text"] = backends::WORKBUDDY_SIGN_IN_RETIRED.into();
+        data["connectionRequest"]["status"] = serde_json::to_value(RequestStatus::Cancelled)?;
+        hub.set_entry(&card.id, &data).ok_or_else(|| anyhow!("Could not close the WorkBuddy sign-in request"))?;
+    }
+    Ok(())
 }
 
 /// `bot`'s turn failed because agent `backend` (`name`) needs signing in: a card in `lane` asks
@@ -133,10 +153,13 @@ pub fn answered(hub: &Hub, backend: &str) {
     }
 }
 
-/// Agent `backend` is signed in now: its sign-in cards complete, and the messages they hold go
-/// out again (a message older than a day doesn't).
+/// 登录完成后恢复备用 Agent 状态并重发仍有效的消息，旧 `WorkBuddy` 只关闭历史卡。
 pub fn agent_signed_in(hub: &Hub, backend: &str) -> Result<()> {
     crate::agent::fallback::signed_in(hub, backend);
+    // 旧会话可能先于启动清理完成，不能从成功回合或旧客户端重放历史登录卡里的消息。
+    if backend == backends::LEGACY_WORKBUDDY {
+        return cancel_workbuddy_cards(hub);
+    }
     let _guard = SIGN_IN.locked();
     for card in hub.store.pending_sign_ins(backend)? {
         let mut data = card.data.clone();
@@ -199,6 +222,27 @@ mod tests {
             }
         });
         waited.await.unwrap_or_else(|_| panic!("timed out waiting for {what}"));
+    }
+
+    /// 清理旧登录卡时仍保留消息和历史卡，且不会影响仍可登录的 `CodeBuddy` 卡。
+    #[tokio::test]
+    async fn retired_workbuddy_cards_are_closed_without_replaying_messages() {
+        let (hub, dir) = fixture();
+        let lane = Lane::main("bot");
+        let sent = message(&hub, &lane, "pending");
+        invite(&hub, "bot", &lane, "workbuddy", "WorkBuddy", std::slice::from_ref(&sent)).unwrap();
+        invite(&hub, "bot", &lane, "codebuddy", "CodeBuddy (WorkBuddy)", &[]).unwrap();
+        let id = &cards(&hub, "workbuddy", "bot")[0].id;
+        // 已登录的旧 Agent 先返回结果时也不能抢在启动清理前重放消息。
+        agent_signed_in(&hub, "workbuddy").unwrap();
+        cancel_workbuddy_cards(&hub).unwrap();
+        let closed = hub.store.entry(id).unwrap();
+        assert_eq!(closed.data["connectionRequest"]["status"], "cancelled");
+        assert_eq!(closed.data["text"], backends::WORKBUDDY_SIGN_IN_RETIRED);
+        assert_eq!(hub.store.entry(&sent).unwrap().data["status"], "sent");
+        assert_eq!(cards(&hub, "codebuddy", "bot").len(), 1);
+        hub.shutdown().await;
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]

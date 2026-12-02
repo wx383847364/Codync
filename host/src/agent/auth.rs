@@ -5,7 +5,7 @@
 //! reports its login (`_auth/status_update`) is believed; when its report doesn't
 //! come, the harness's own CLI check decides, else it can't tell (a session proves
 //! nothing for it). Other agents get `session/new`: `-32000` means it needs signing
-//! in (`WorkBuddy` opens one signed out, so its account tells). Methods come in three kinds:
+//! in. Methods come in three kinds:
 //! - terminal: a command (the agent's `_meta.terminal-auth`, or its own binary
 //!   with `args`), run in a setup terminal (`term`);
 //! - agent: the agent signs itself in on `authenticate` (usually a browser on
@@ -14,7 +14,7 @@
 //!   environment on every launch.
 
 use crate::LockExt;
-use crate::agent::acp::{self, AUTH_REQUIRED, Incoming, RpcError};
+use crate::agent::acp::{AUTH_REQUIRED, Incoming, RpcError};
 use crate::agent::backends;
 use crate::agent::registry::{Cmd, env_prefix};
 use crate::shell::quote as shell_quote;
@@ -114,13 +114,14 @@ fn saved_env(store: &Store, backend: &str) -> Result<Vec<String>> {
     Ok(env(store, backend)?.into_iter().map(|(k, _)| k).collect())
 }
 
-/// Runs a check and returns `{signedIn, detail, methods, savedEnv}`.
+/// 查询登录状态；旧 `WorkBuddy` 只报告历史运行状态和统一入口的指引。
 pub async fn check(store: &Store, backend: &str) -> Result<Value> {
-    let mut status = probe(store, backend).await?;
-    // Where a session proves nothing, a check that can't tell keeps what the last sign-in showed.
-    if status.signed_in.is_none() && !backends::session_proves_sign_in(backend) {
-        status.signed_in = backends::signed_in(backend);
+    if backend == backends::LEGACY_WORKBUDDY {
+        // 旧客户端仍可查询该 ID，但不会得到可启动的登录方式。
+        return Ok(json!({"signedIn": backends::signed_in(backend), "detail": backends::WORKBUDDY_SIGN_IN_RETIRED,
+            "methods": [], "savedEnv": [], "login": false}));
     }
+    let mut status = probe(store, backend).await?;
     status.signed_in = backends::apply_prompt_refusal(backend, status.signed_in);
     backends::set_signed_in(backend, status.signed_in);
     CHECKED.locked().insert(backend.to_owned(), status.clone());
@@ -146,19 +147,12 @@ async fn probe(store: &Store, backend: &str) -> Result<Status> {
     }
     let dir = probe_dir();
     tokio::fs::create_dir_all(&dir).await?;
-    let res = tokio::time::timeout(Duration::from_mins(1), async {
-        acp.request("session/new", json!({"cwd": dir, "mcpServers": []})).await?;
-        // WorkBuddy opens a session before it has a token: its account says whether it's signed in.
-        Ok::<_, anyhow::Error>(if backends::session_proves_sign_in(backend) {
-            Some(true)
-        } else {
-            acp::codebuddy::signed_in(&acp).await
-        })
-    })
-    .await;
+    let res =
+        tokio::time::timeout(Duration::from_mins(1), acp.request("session/new", json!({"cwd": dir, "mcpServers": []})))
+            .await;
     acp.kill().await;
     let (signed_in, detail) = match res {
-        Ok(Ok(signed_in)) => (signed_in, None),
+        Ok(Ok(_)) => (Some(true), None),
         Ok(Err(e)) => match e.downcast_ref::<RpcError>() {
             Some(r) if r.code == AUTH_REQUIRED => (Some(false), Some(r.message.clone())),
             _ => (None, Some(format!("{e:#}"))),
@@ -284,8 +278,11 @@ pub fn terminal_command(backend: &str, method: &str) -> Option<String> {
     })
 }
 
-/// Saves the keys for an env-var method (empty values remove them), then re-checks.
+/// 保存环境变量登录所需的密钥后复查；已停用的登录入口不写凭据。
 pub async fn set_env(store: &Store, backend: &str, vars: &Map<String, Value>) -> Result<Value> {
+    if backend == backends::LEGACY_WORKBUDDY {
+        bail!(backends::WORKBUDDY_SIGN_IN_RETIRED);
+    }
     let mut saved: BTreeMap<String, String> = env(store, backend)?.into_iter().collect();
     for (k, v) in vars {
         if !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || k.is_empty() {

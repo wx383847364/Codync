@@ -68,7 +68,9 @@ private enum class PickerStage { Closed, Agents, Models, Settings }
     val selectedModel = catalog?.models?.firstOrNull { it.id == (selection ?: agentDefault?.id ?: catalog?.currentModelId) }
     val modelOptions = if (value.isNotEmpty() || catalog?.defaultModelOptions == true) selectedModel?.options.orEmpty() else emptyList()
     val modelChoices = catalog?.options(selection)?.map { it.id.orEmpty() to it.name } ?: listOf("" to "Default")
-    val agentName = agents.firstOrNull { it.first == backend }?.second ?: backend
+    // 已保存的 WorkBuddy 会话可以显示，但不加入 Agent 选择列表。
+    val agentName = agents.firstOrNull { it.first == backend }?.second
+        ?: if (backend == "codebuddy" || backend == "workbuddy") backendName(null, backend) else backend
     val modelName = if (value.isEmpty()) "Default" else modelChoices.firstOrNull { it.first == value }?.second ?: value
     val levels = modelOptions.mapNotNull { option -> option.values.firstOrNull { it.id == (options[option.id] ?: option.default) }?.name }
     val showsFast = setFast != null && if (backend == "codebuddy") {

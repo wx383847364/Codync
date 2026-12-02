@@ -469,8 +469,12 @@ impl Actor {
         conn.started.elapsed() > turn_age
     }
 
-    /// Agent `backend`'s sign-in card in the chat, holding `entries`. Whether it's there.
+    /// 为可登录的 Agent 创建待办卡；旧 `WorkBuddy` 只提示切换，不等待自动重发。
     pub(super) fn sign_in_card(&self, backend: &str, entries: &[String]) -> bool {
+        if backend == crate::agent::backends::LEGACY_WORKBUDDY {
+            self.notice(crate::agent::backends::WORKBUDDY_SIGN_IN_RETIRED, super::NoticeStyle::Error);
+            return true;
+        }
         let Some(h) = crate::agent::backends::harness(backend) else { return false };
         let invited = agent_sign_in::invite(&self.hub, &self.cfg.id, &self.lane, backend, h.name, entries);
         invited
