@@ -40,6 +40,7 @@ interface Lift {
   seq: number
 }
 
+/** 用可见侧栏名单渲染会话并处理拖动。 */
 export function BotRoster({ roster, compact, onContext, onSectionContext, openExtensions }: {
   roster: ReturnType<typeof useComputerRoster>
   compact: boolean
@@ -170,11 +171,12 @@ export function BotRoster({ roster, compact, onContext, onSectionContext, openEx
     setLift(null)
   }
 
+  // 用可见侧栏顺序判断拖动结果，隐藏群成员不触发无效重排。
   const drop = () => {
     const current = drag.current
     if (!current) return endDrag()
     cancelAnimationFrame(edgeScroll.current)
-    if (current.ids.some((id, index) => id !== current.item.store.roster[index]?.id)) current.item.store.reorder(current.ids)
+    if (current.ids.some((id, index) => id !== current.item.store.sidebarRoster[index]?.id)) current.item.store.reorder(current.ids)
     const row = rowElement(current.item)
     for (const animation of row?.getAnimations() ?? []) animation.finish()
     settleInto(row)

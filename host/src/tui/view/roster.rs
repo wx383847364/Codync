@@ -19,7 +19,7 @@ pub(super) fn roster(buf: &mut Buffer, r: Rect, app: &mut App, narrow: bool) {
     let t = theme();
     app.hits.roster = r;
     let focused = app.focus == Focus::Roster || narrow;
-    let bots: Vec<Bot> = app.roster().into_iter().cloned().collect();
+    let bots: Vec<Bot> = app.sidebar_roster().into_iter().cloned().collect();
     let x0 = r.x;
     let wd = r.width;
     if narrow {
@@ -221,10 +221,11 @@ fn preview_raw(b: &Bot) -> (String, Style) {
     }
 }
 
+/// 用实际侧栏名单绘制紧凑视图，和完整列表共享导航顺序。
 pub(super) fn compact_roster(buf: &mut Buffer, r: Rect, app: &mut App) {
     let t = theme();
     app.hits.roster = r;
-    let bots: Vec<Bot> = app.roster().into_iter().cloned().collect();
+    let bots: Vec<Bot> = app.sidebar_roster().into_iter().cloned().collect();
     let shown: Vec<&Bot> = bots.iter().collect();
     let lines = roster_lines(&shown, &app.folded);
     let member_unread = member_unread(&shown, &member_parents(&shown));

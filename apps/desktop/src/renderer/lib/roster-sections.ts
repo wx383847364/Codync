@@ -1,3 +1,4 @@
+import type { Bot } from '../../shared/models.ts'
 import { isBelow } from '../../shared/compat.ts'
 import { orderedSections } from './roster-section-order.ts'
 import { rosterBand } from './computer-roster.ts'
@@ -35,6 +36,22 @@ export function rosterLines<T extends { bot: Placed }>(items: T[], folded: reado
   const labeled = groups.some((group) => group.name !== '')
   return [...items.filter((item) => item.bot.pinned).map(row), ...groups.flatMap((group): RosterLine<T>[] =>
     group.name !== '' ? [group] : [...(labeled ? [{ kind: 'label' } as const] : []), ...group.items.map(row)])]
+}
+
+/** 侧栏随群收起专属 Bot；其他可见群的成员和领队仍有独立入口。 */
+export function visibleRosterBots(bots: readonly Bot[]): Bot[] {
+  const hiddenMembers = new Set<string>()
+  const visibleMembers = new Set<string>()
+  for (const group of bots) {
+    if (group.kind !== 'group') continue
+    const members = group.hidden ? hiddenMembers : visibleMembers
+    for (const id of group.members) members.add(id)
+    // 群仍拥有的角色即使已移出成员列表，也要跟随所属群。
+    for (const id of group.stage?.ownedMembers ?? group.groupSessionOwnedMembers ?? []) members.add(id)
+  }
+  // 只影响名单展示，手动隐藏仍优先，并由原来的设置入口恢复。
+  return bots.filter((bot) => !bot.hidden &&
+    (bot.kind === 'group' || bot.lead || !hiddenMembers.has(bot.id) || visibleMembers.has(bot.id)))
 }
 
 /** 给每个群成员分配一个侧栏位置。活跃群优先，同类中专属群优先，再按创建顺序。 */

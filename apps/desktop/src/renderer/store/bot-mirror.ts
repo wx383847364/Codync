@@ -17,7 +17,7 @@ import type { HostClient, HostRoute, HostTransport } from '../client/host-client
 import { rosterOrder } from '../lib/computer-roster'
 import { HOST_UPDATE_WAIT, hostVersionLine, offerHostUpdate, type HostUpdate, type HostUpdateOffer, type HostVersionLine } from '../lib/host-update'
 import { Observable } from '../lib/observable'
-import { hostHasSections } from '../lib/roster-sections'
+import { hostHasSections, visibleRosterBots } from '../lib/roster-sections'
 import { ComposerDrafts } from '@shared/composer-drafts'
 import { canLoadHistory } from '@shared/mirror-window'
 import { loadIconCache, saveIconCache } from '../lib/icon-cache'
@@ -209,15 +209,19 @@ export class BotMirror extends Observable {
     return this.hostUpdate?.kind === 'requested' ? this.hostUpdate.at + HOST_UPDATE_WAIT : null
   }
 
-  /** Roster order: the lead, then pinned bots, then where the user dragged them, then most recent activity. */
+  /** 排序后的可选 Bot，群隐藏不影响成员选择、审批或活动状态。 */
   get roster(): Bot[] {
-    return [...this.bots.values()].filter((b) => !b.hidden).sort(rosterOrder)
+    return [...this.bots.values()].filter((bot) => !bot.hidden).sort(rosterOrder)
   }
 
-  /** The visible bots run more than one agent, so the roster marks each with its agent's logo. Not before
-   * `hello`: it names the logos, and without it every badge would be the same generic one. */
+  /** 侧栏先按群归属过滤，再沿用名单顺序。 */
+  get sidebarRoster(): Bot[] {
+    return visibleRosterBots([...this.bots.values()]).sort(rosterOrder)
+  }
+
+  /** 只用实际出现在侧栏的 Bot 判断是否需要标记不同 Agent。 */
   get mixesAgents(): boolean {
-    return this.hello !== null && mixesAgents([...this.bots.values()].filter((b) => !b.hidden))
+    return this.hello !== null && mixesAgents(visibleRosterBots([...this.bots.values()]))
   }
 
   get hiddenBots(): Bot[] {

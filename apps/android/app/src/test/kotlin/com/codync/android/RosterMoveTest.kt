@@ -29,6 +29,23 @@ class RosterMoveTest {
         assertEquals(listOf("pin2", "pin", "a", "b", "c"), moved(sectioned, "pin", 1))
     }
 
+    /** 群隐藏、恢复只影响独用成员的列表展示，单独隐藏依旧有效。 */
+    @Test fun aHiddenGroupHidesItsOwnBotsUntilRestored() {
+        val own = Bot("own")
+        val shared = Bot("shared")
+        val detached = Bot("detached")
+        val manual = Bot("manual", hidden = true)
+        val lead = Bot("lead", lead = true)
+        val group = Bot("hidden", kind = "group", hidden = true, members = listOf("own", "shared", "manual", "lead"),
+            groupSessionOwnedMembers = listOf("detached"))
+        val other = Bot("visible", kind = "group", members = listOf("shared"))
+        val bots = listOf(own, shared, detached, manual, lead, other)
+        assertTrue(roster(bots + group).any { it.id == "own" })
+        assertEquals(setOf("shared", "lead", "visible"), sidebarRoster(bots + group).map(Bot::id).toSet())
+        assertEquals(setOf("own", "shared", "detached", "lead", "hidden", "visible"),
+            sidebarRoster(bots + group.copy(hidden = false)).map(Bot::id).toSet())
+    }
+
     @Test fun theLeadIsPlacedAndMovedLikeAnyBot() {
         val bots = listOf(Bot("pin", pinned = true, lastAt = 9), Bot("a", position = 1, lastAt = 5), Bot("lead", lead = true, position = 3, lastAt = 1))
         val sorted = roster(bots)

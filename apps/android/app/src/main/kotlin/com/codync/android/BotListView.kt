@@ -75,7 +75,7 @@ private class ComputerRoster(private val context: Context, val key: String) {
 
     /** 拖动和项目排序都使用可见根节点，群成员原来的项目不会成为空拖动目标。 */
     fun sync(state: AppState, list: LazyListState) {
-        val bots = stageRoots(roster(state.bots)).filter { it.stage?.archivedAt == null }
+        val bots = stageRoots(sidebarRoster(state.bots)).filter { it.stage?.archivedAt == null }
         reorder.roster = bots
         sections.names = orderedSections(sectionNames(bots.filterNot { it.pinned }) +
             if (bots.any { !it.pinned && it.section == null }) listOf("") else emptyList(), order)
@@ -161,7 +161,7 @@ private class ComputerRoster(private val context: Context, val key: String) {
             if (!grouped) for (state in shown) state.mismatch?.let { mismatch -> item("update:${state.computer.id}") {
                 accounts.store(state.computer.id)?.let { store -> UpdateNeededCard(state, mismatch, store::requestHostUpdate, Modifier.padding(vertical = 8.dp)) }
             } }
-            if (shown.all { roster(it.bots).isEmpty() && it.mismatch == null }) item("empty") {
+            if (shown.all { sidebarRoster(it.bots).isEmpty() && it.mismatch == null }) item("empty") {
                 // Computers that turned this phone away count as none: the way on is in Computers.
                 EmptyRoster(canCreate = available.isNotEmpty(), hasComputer = states.any { !app.isStale(it, states) },
                     create = { (online.firstOrNull() ?: available.firstOrNull())?.let { newBot(it.computer.id) } }, showComputers = manage)
@@ -222,7 +222,7 @@ private class ComputerRoster(private val context: Context, val key: String) {
     val id = state.computer.id
     Column(reorderable(reorder, id)) {
         // Not synced while it needs an update: "No bots yet" wouldn't be true.
-        ComputerSection(state, empty = state.mismatch == null && roster(state.bots).isEmpty(), folded = folded, stale = stale, toggle = toggle,
+        ComputerSection(state, empty = state.mismatch == null && sidebarRoster(state.bots).isEmpty(), folded = folded, stale = stale, toggle = toggle,
             move = { reorder.move(id, it) }, extensions = extensions.takeIf { state.connection is LinkState.Ready && state.mismatch == null },
             drag = reorder.handle(id))
         state.mismatch?.let { UpdateNeededCard(state, it, store::requestHostUpdate, Modifier.padding(vertical = 8.dp)) }
@@ -243,8 +243,8 @@ private fun LazyListScope.botLines(state: AppState, store: AppStore, roster: Com
     val sections = menuSections(state.bots)
     // The agent's logo marks each avatar only while the computer's bots mix agents. Not before hello: it names
     // the logos, and without it every badge would be the same generic one.
-    val logos = agentLogos && state.hello != null && roster(state.bots).mixesAgents()
-    val visible = roster(state.bots)
+    val visible = sidebarRoster(state.bots)
+    val logos = agentLogos && state.hello != null && visible.mixesAgents()
     val parents = rosterMemberParents(visible)
     val unread = visible.groupingBy { parents[it.id] }.fold(0) { count, bot -> count + bot.unread }
     val active = stageRoots(visible, parents).filter { it.stage?.archivedAt == null }
@@ -388,8 +388,7 @@ private class RosterReorder {
     }
 }
 
-/** Roster order: pinned bots, then where the user dragged them, then most recent activity. */
-
+/** 名单排序保留手动可见的 Bot，供成员选择等操作使用。 */
 internal fun roster(bots: List<Bot>): List<Bot> = bots.filter { !it.deleted && !it.hidden }
     .sortedWith(compareBy<Bot> { it.band }.thenBy { it.position }.thenByDescending { it.lastAt })
 
@@ -478,7 +477,7 @@ private fun duplicateAction(bot: Bot, state: AppState, store: AppStore): MenuIte
         contentDescription = if (grouped) "${bot.name}, on ${state.hostName}" else bot.name
         // TalkBack's way to reorder (the drag needs a touch and hold, then a move).
         if (!nested && bot.stage?.archivedAt == null) {
-            val roots = stageRoots(roster(state.bots)).filter { it.stage?.archivedAt == null }
+            val roots = stageRoots(sidebarRoster(state.bots)).filter { it.stage?.archivedAt == null }
             customActions = listOf(-1 to "Move up", 1 to "Move down").map { (offset, title) ->
                 CustomAccessibilityAction(title) { moved(roots, bot.id, offset)?.let(store::reorder) != null }
             }

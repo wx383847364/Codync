@@ -23,10 +23,10 @@ impl App {
             .collect();
     }
 
-    /// Capture the effective displayed order before a rename's bot events arrive.
+    /// 保存当前实际显示的项目顺序，供重命名和项目移动使用。
     pub(crate) fn shown_section_names(&self) -> Vec<String> {
         let mut names = Vec::new();
-        for bot in self.roster().into_iter().filter(|b| !b.pinned) {
+        for bot in self.sidebar_roster().into_iter().filter(|b| !b.pinned) {
             let section = bot.shown_section().unwrap_or("").to_owned();
             if !names.contains(&section) {
                 names.push(section);

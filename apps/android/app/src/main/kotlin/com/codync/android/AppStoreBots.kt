@@ -276,9 +276,18 @@ suspend fun AppStore.routineWebhook(botId: String, id: String, rotate: Boolean =
     return WireJson.decodeFromJsonElement(response)
 }
 
-/** Saves a dragged roster order (the host syncs it to every device). */
-internal fun AppStore.reorder(ids: List<String>) =
-    command("reorderBots", buildJsonObject { putJsonArray("ids") { ids.forEach { add(JsonPrimitive(it)) } } }, "reorder")
+/** 将拖动或辅助功能提交的侧栏顺序填回原名单槽位。 */
+internal fun AppStore.reorder(ids: List<String>) {
+    val before = roster(state.value.bots).map(Bot::id)
+    val known = before.toSet()
+    val placed = ids.filter { it in known }.distinct()
+    val slots = placed.toSet()
+    val next = placed.iterator()
+    // 其他成员和随群收起的 Bot 保留原位置。
+    val order = before.map { if (it in slots) next.next() else it }
+    if (order == before) return
+    command("reorderBots", buildJsonObject { putJsonArray("ids") { order.forEach { add(JsonPrimitive(it)) } } }, "reorder")
+}
 
 /** Whether the bot's harness keeps its own memory on beside Codync's (iOS `setHarnessMemory`). */
 internal fun AppStore.setHarnessMemory(bot: Bot, on: Boolean) =
