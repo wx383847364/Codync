@@ -32,7 +32,7 @@ impl Actor {
         // Sessions whose frozen instructions predate send_file or artifacts hear about them each turn.
         let remind_files = !snapshot.system.contains("send_file");
         let remind_artifacts = !snapshot.system.contains("publish_artifact");
-        let mut prompt = text.to_owned();
+        let mut prompt = context::turn_prompt(&self.cfg.backend, self.cfg.computer, text);
         // The user's handoff first, then what the fallback chain carries in.
         for first in self.take_prompt_carry().into_iter().flatten() {
             prompt = format!("{first}\n\n{prompt}");
