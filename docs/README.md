@@ -61,6 +61,7 @@ Source review, a passing build, local integration tests and production acceptanc
 
 ## Plans
 
+- [Sandbox visual testing and built-in browser](plans/sandbox-visual-testing-and-browser.md) (implementation plan)
 - [Optional sign-in](plans/optional-sign-in.md) (signed-out phones, computers in no account, the relay only within an account; built, the rollout steps remain)
 - [Windows remote screen](plans/windows-remote-screen.md) (a screen helper for Windows; planned)
 - [Android parity and acceptance](plans/android-app.md)
