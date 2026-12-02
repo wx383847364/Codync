@@ -5,15 +5,19 @@ Codync can do two things with your computer's screen:
 
 Both run through **Codync Screen**, a small helper on the computer that the desktop app sets up. You can watch a bot work from your phone and take over at any time.
 
+## Run a visual test
+
+A bot first uses its own authorized browser or computer-use tools when they can complete the requested test. If those tools lack a required capability, Codync can run an isolated test on a registered worktree or development server. You can also ask for the Codync sandbox or in-chat browser preview explicitly. If the bot needs to see the screen and cannot read the screenshot, it saves the evidence for your review.
+
 ## Test a Codync worktree in the background
 
-On macOS, register a trusted managed checkout on the Host with `codync-host visual-target register <worktree>`. Give the printed ID and the expected checks to a Bot with **Use the computer** on. The Bot opens a separate Codync Dev sandbox and posts the outcome and any saved screenshot in your chat. **Needs confirmation** means the screenshot needs your review. To end the test, stop the Bot's turn.
+On macOS, register a trusted managed checkout on the Host with `codync-host visual-target register <worktree>`. Ask a Bot with **Use the computer** on to use the Codync worktree sandbox, and include the printed ID and expected checks. The Bot opens a separate Codync Dev sandbox and posts the outcome and any saved screenshot in your chat. **Needs confirmation** means the screenshot needs your review. To end the test, stop the Bot's turn.
 
 ## Ask a Codex bot to run a visual test
 
-On macOS, enable **Use the computer** for a bot that uses Codex. Ask it to check an app or website and describe the expected result. If the ChatGPT desktop app is installed, Codync sends the full visual test to it. Results come back to the original conversation with a screenshot when available. Enable Computer Use or Browser access in the ChatGPT desktop app and grant Codync Screen Accessibility so it can submit the test.
+On macOS, enable **Use the computer** for a bot that uses Codex. To delegate the whole test to the ChatGPT desktop app, ask the bot to use that app and describe the target, steps and expected results. Codync submits the test when the app is installed. Results come back to the original conversation with a screenshot when available. Enable Computer Use or Browser access in the ChatGPT desktop app and grant Codync Screen Accessibility so it can submit the test.
 
-If the desktop app is missing, the bot uses Codync's computer tools. If the app is installed but cannot start or complete the test, the bot reports what blocked it. You can stop an in-progress check directly from its chat in the ChatGPT desktop app.
+If the desktop app is missing, the bot follows the normal visual test routing. If the app cannot start or complete the test, the bot reports the blocker. You can stop an in-progress check directly from its chat in the ChatGPT desktop app.
 
 ## Set up computer access
 

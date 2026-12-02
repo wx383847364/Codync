@@ -6,9 +6,13 @@ Bots with **Use the computer** on get the built-in `computer` MCP server (`codyn
 - `type_login` types a saved login only into its own site or app, and a password only into a password field. The agent never sees the value.
 - The harness's own approval rules still apply to each call.
 
+## Visual test routing
+
+A Bot first uses the visual tools available in its own agent when they can perform the required steps on the requested target with the user's authorization. Use Codync's isolated executor when the agent lacks a required capability or the user explicitly asks for a worktree sandbox or an in-chat browser preview. For other targets, the regular Codync desktop tools are available when their capabilities and existing permissions cover the request. The fallback first uses controls and state. When pixels are required and the agent cannot inspect them, it saves the evidence in the original chat with **Needs confirmation**. A denied permission must be reported through the original route.
+
 ## Tests in a registered macOS worktree
 
-The local operator [registers a managed worktree](../guides/dev-app.md#worktree-sandboxes) and provides its ID to a computer-enabled Bot in chat. `start_visual_test`, `look_visual_test`, `act_visual_test` and `end_visual_test` use a background Codync Dev instance in that worktree. Control assertions are text. When visual review is required and the model's image delivery is unverified, the Bot's chat receives the screenshot and a **Needs confirmation** result. Stopping the Bot also stops its test.
+The local operator [registers a managed worktree](../guides/dev-app.md#worktree-sandboxes) and asks a computer-enabled Bot to use the isolated Codync worktree sandbox in chat, and provides its ID. `start_visual_test`, `look_visual_test`, `act_visual_test` and `end_visual_test` use a background Codync Dev instance in that worktree. Control assertions are text. When visual review is required and the model's image delivery is unverified, the Bot's chat receives the screenshot and a **Needs confirmation** result. Stopping the Bot also stops its test.
 
 ## Tests of a local development server
 
@@ -16,9 +20,9 @@ The same four tools accept a `devServerId` from the Bot's registered [developmen
 
 ## Codex App visual tests on macOS
 
-A bot configured for Codex with **Use the computer** enabled gets `run_visual_test`. When the ChatGPT desktop app is installed on the Host Mac, the Host submits the complete test in a local Codex chat using Codync Screen's Accessibility grant. The app uses its own Computer Use or built-in Browser and returns the verdict and a screenshot. The Host posts the verdict and screenshot as a message and a file in the chat that requested the test, including group chats.
+A bot configured for Codex with **Use the computer** enabled gets `run_visual_test` for explicit delegation. When a user requests that route and the ChatGPT desktop app is installed on the Host Mac, the Host submits the complete test in a local Codex chat using Codync Screen's Accessibility grant. The app uses its own Computer Use or built-in Browser and returns the verdict and a screenshot. The Host posts the verdict and screenshot as a message and a file in the chat that requested the test, including group chats.
 
-The bot uses the normal driver for visual tests only if the Host confirms that the desktop app is missing. The bot can still use the existing tools for ordinary desktop actions. A failed app launch, denied permissions, or a missing report shows as blocked. The App can display its own prompts for sign-in, app access, or approvals. The Host waits a little over three minutes after submission for the report. If you stop the turn, take over from your phone, or turn off the remote screen, the Host withdraws the test’s permission to continue. The test prompt tells the App to check that signal between actions. An action already underway can finish, and you can stop the run directly from the App’s test chat. The same applies if the check outlasts the report window.
+If the Host confirms the desktop app is missing, it returns a fallback result so the Bot can follow the normal visual test routing. A failed app launch, denied permissions, or a missing report shows as blocked. The App can display its own prompts for sign-in, app access, or approvals. The Host waits a little over three minutes after submission for the report. If you stop the turn, take over from your phone, or turn off the remote screen, the Host withdraws the test’s permission to continue. The test prompt tells the App to check that signal between actions. An action already underway can finish, and you can stop the run directly from the App’s test chat. The same applies if the check outlasts the report window.
 
 ## Computer access setup
 

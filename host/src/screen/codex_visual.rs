@@ -40,7 +40,7 @@ pub(super) async fn installed() -> Result<bool> {
 pub(super) fn tool() -> Value {
     json!({
         "name": VISUAL_TEST,
-        "description": "Delegate the entire requested visual test to the local Codex desktop app. Give the target, steps and expected outcomes together, in the user's language. The host shares the result and screenshot with the original chat. If it is blocked, report the reason. Use direct computer tools for visual tests only when this returns fallback.",
+        "description": "Use this when the user explicitly asks to delegate to the local Codex desktop app. Give the whole test, target and expected outcomes in one call, in the user's language. The host posts the result and screenshot in the original chat.",
         "inputSchema": {"type":"object","required":["test"],"additionalProperties":false,
         "properties":{"test":{"type":"string","description":"Target app or URL, setup, complete steps and expected results."}}}
     })
@@ -127,7 +127,7 @@ pub(super) async fn run(hub: &Arc<Hub>, cfg: &BotConfig, group: Option<&str>, ar
         Ok(scope) => match installed().await {
             Ok(false) => {
                 return json!({"content":[{"type":"text","text":json!({
-                    "status":"fallback","summary":"The desktop app is not installed. Run this visual test with Codync's direct computer tools."
+                    "status":"fallback","summary":"The Codex desktop app is not installed. Use your own authorized visual tools if they can run this test. When your own tools lack a required capability, use Codync's isolated tools for a registered target, or its regular desktop tools for other targets they can handle with existing permissions."
                 }).to_string()}]});
             }
             Ok(true) => execute(hub, cfg, group, args, scope).await,
