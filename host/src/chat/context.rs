@@ -39,6 +39,16 @@ impl Identity {
     }
 }
 
+/// 给 Codex 的每个回合提供相同的视觉默认路由，包括已经存在的聊天。
+pub(crate) fn turn_prompt(backend: &str, computer: bool, text: &str) -> String {
+    if !computer || !matches!(backend, "codex" | "codex-acp") {
+        return text.to_owned();
+    }
+    format!(
+        "[Codync visual testing defaults] For local web visual tests, use Codex's native Computer Use on a dedicated Google Chrome test window first when available and authorized, including Chrome for Testing. Do not start with the Codex desktop in-app browser from an ACP session. Verify the exact requested address and reuse the dedicated window if already prepared. Keep input scoped to that window and use original screenshot dimensions for coordinates if the preview was resized. Use background delivery where supported, and report a blocker if the test requires foreground input. Honor the user's explicit route and all permissions. If the user forbids Codync fallback, report a blocker when native testing is unavailable.\n\n{text}"
+    )
+}
+
 /// The start of `lead::BRIEF` in every version of it: instructions that hold it gave the bot the lead's role.
 const LEAD_ROLE: &str = "\nLead: you are the user's lead bot";
 
@@ -336,6 +346,21 @@ mod tests {
     fn store() -> Store {
         let path = std::env::temp_dir().join(format!("codync-context-{}.db", uuid::Uuid::new_v4()));
         Store::open(&path).expect("temp store")
+    }
+
+    /// 保证默认路由能够覆盖 Codex 的两个后端标识，并保留用户原话和其他 Agent 的行为。
+    #[test]
+    fn local_visual_routing_defaults_to_native_chrome_for_codex() {
+        let text = "Check the tavern and recruit a warrior.";
+        for backend in ["codex", "codex-acp"] {
+            let prompt = turn_prompt(backend, true, text);
+            assert!(prompt.contains("native Computer Use"));
+            assert!(prompt.contains("dedicated Google Chrome test window"));
+            assert!(prompt.contains("report a blocker if the test requires foreground input"));
+            assert!(prompt.ends_with(text));
+        }
+        assert_eq!(turn_prompt("claude", true, text), text);
+        assert_eq!(turn_prompt("codex", false, text), text);
     }
 
     /// 渲染提示与 MCP 合同一致，群内工具不再继承私聊回复位置。
