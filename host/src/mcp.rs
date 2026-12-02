@@ -48,6 +48,7 @@ pub enum Server {
 const INSTRUCTIONS: &str = "Operate this computer's apps like a person would, in the background where you can: \
 find the window (list_windows, list_apps, launch_app), look at it (get_window_state: its controls and a screenshot), \
 act on a control by its element_token, then look again. Use pixel coordinates only for what has no control. \
+Use built-in shell and file tools for routine command and file work. Report if those tools are unavailable. Use a terminal window when the task specifically requires its UI or an existing interactive session, and respect shell and file tool denials. \
 Never type a password yourself: use type_login with a saved login (request_login asks the user for one). \
 Don't approve payments: ask the user to do that from their phone. \
 When run_visual_test is listed, give it the whole visual test in one call. Report its verdict and any blocker. \

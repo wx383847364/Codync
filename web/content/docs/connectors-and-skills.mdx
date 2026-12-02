@@ -94,6 +94,8 @@ A connector or skill you add is turned on for every bot, and new bots start with
 
 The bot picks up the change on its next turn, in the same conversation.
 
+A connector that shares a name with a built-in Codync tool server, such as `memory`, reaches the bot under an alias such as `codync-memory`. It keeps its saved setup.
+
 On a Codex bot, a connector named like an MCP server in your own Codex config (for example `notion`, after `codex mcp add notion`) reaches the bot as `codync-notion`, so the bot gets both: Codex keeps its own entry and skips any other server with that name.
 
 What that agent already brings is on its own page, not the bot's. Open **Extensions → Agents**, choose the agent, and look under **Sign in**. **Skills**, **Connectors**, **Rules** and **Plugins** each show a count and open to the list. The section is left out when the agent has none of them. Those rows are read only. In the terminal, the same lists open from **What the agent brings** on the agent's sign-in sheet.

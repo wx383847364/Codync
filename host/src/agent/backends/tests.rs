@@ -134,9 +134,9 @@ fn workbuddy_cli_is_not_codebuddy_code() {
     assert!(belongs_to_other("workbuddy", "/opt/homebrew/bin/codebuddy"));
 }
 
-/// 验证 `CodeBuddy` 使用查找到的 CLI 路径和电脑工具参数，且 `WorkBuddy` 不会选用该路径。
+/// 验证 `CodeBuddy` 用查找到的 CLI 保留默认工具，且 `WorkBuddy` 不会选用该路径。
 #[test]
-fn codebuddy_loads_computer_tools_directly_with_the_discovered_cli() {
+fn codebuddy_preserves_default_tools_with_the_discovered_cli() {
     let dir = TempDir::new();
     let bin = dir.0.join("CodeBuddy CLI");
     std::fs::create_dir(&bin).expect("create a CLI directory containing a space");
@@ -149,7 +149,7 @@ fn codebuddy_loads_computer_tools_directly_with_the_discovered_cli() {
         panic!("the installed CodeBuddy CLI should start first");
     };
     assert_eq!(cmd.program, program);
-    assert_eq!(cmd.args, r#"--acp --tools "default,NoDefer(mcp__computer__*)""#);
+    assert_eq!(cmd.args, "--acp");
     assert!(
         // WorkBuddy 只认自己的应用内 CLI，即使 PATH 里有 CodeBuddy。
         !launch_candidates("workbuddy").is_ok_and(|candidates| candidates.iter().any(|candidate| {

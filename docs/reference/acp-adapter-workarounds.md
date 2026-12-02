@@ -72,6 +72,8 @@ qwen-code 0.26.5.
 | Defect | Codync's patch | Upstream | Drop when |
 |---|---|---|---|
 | A failed prompt is `stopReason: "refusal"` with the error in `_meta["codebuddy.ai/errorMessage"]` | `host/src/agent/acp/codebuddy.rs`: turned back into an error (`host/src/agent/bot/turn.rs`, `host/src/chat/oneshot.rs`) | none | A JSON-RPC error |
+| CodeBuddy can reuse the deferred wrapper’s approval ID for the target MCP tool | `host/src/agent/bot/session.rs`: load Codync-supplied servers directly via MCP `_meta.defer_loading` | none | Deferred MCP tools are approved once and complete |
+| Command results can arrive as a text `rawOutput` with empty ACP `content` | `host/src/agent/bot/tool_entry.rs`: use the raw command text for the tool preview when standard content is absent | none | Command stdout and stderr arrive in standard ACP `content` |
 | WorkBuddy's `session/new` succeeds with no token | `host/src/agent/backends/workbuddy.rs`, `host/src/agent/auth.rs`: asks `_codebuddy.ai/getUserInfo` | none | `session/new` fails when signed out |
 | WorkBuddy's sign-in logs out a saved session, and that logout cancels the login it just started | `host/src/agent/backends/workbuddy.rs`: moves `{id}.info` aside first | none | Signing in over a saved session works |
 | The desktop app ships only the lite bundle; `--acp` alone exits at once | `host/src/agent/backends/workbuddy.rs`: `CODEBUDDY_FORCE_LITE_WB_BUNDLE=1`, `--serve --acp` | none | The app ships an ACP bundle |

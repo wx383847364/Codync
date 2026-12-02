@@ -46,7 +46,7 @@ pub(super) fn merge_tool_content(data: &mut Value, content: &Value) {
     }
 }
 
-/// `DeepSeek` 单块文本直接完整内联，其他结果用既有的聊天文件保留 ACP 原始内容。
+/// 记录 ACP 工具预览；`DeepSeek` 的复杂结果另存聊天文件，避免改写原始内容。
 pub(super) async fn record_tool_content(
     backend: &str,
     chat: &str,
@@ -54,12 +54,22 @@ pub(super) async fn record_tool_content(
     update: &Value,
 ) -> Option<shared::Snapshot> {
     let content = &update["content"];
+    let raw = &update["rawOutput"];
     if backend != "dsh" {
         merge_tool_content(data, content);
+        // 两种 Buddy CLI 的命令结果可能只有纯文本 rawOutput；已有标准内容时优先保留。
+        if matches!(backend, "codebuddy" | "workbuddy")
+            && data["toolKind"] == "execute"
+            && matches!(update["status"].as_str(), Some("completed" | "failed"))
+            && content.as_array().is_none_or(Vec::is_empty)
+            && raw["type"] == "text"
+            && let Some(text) = raw["text"].as_str().filter(|text| !text.is_empty())
+        {
+            data["output"] = acp::truncate(text, TOOL_PREVIEW_BYTES).into();
+        }
         return None;
     }
     let items = content.as_array().map_or(&[][..], Vec::as_slice);
-    let raw = &update["rawOutput"];
     // 官方 ACP 的普通工具结果只有一个包装后的 text；保留原换行与尾部空格。
     if let [item] = items
         && raw.is_null()
@@ -300,6 +310,33 @@ mod tests {
         let original = shared::read(&shared::root(&chat), &saved.meta, 0).unwrap();
         assert_eq!(serde_json::from_slice::<Value>(&original).unwrap(), mixed);
         assert_eq!(data["files"][0]["sha256"], saved.meta.sha256);
+    }
+
+    /// 验证 Buddy 命令的原始文本回执优先于旧命令说明，但不能覆盖标准内容或显示其他工具的原始字段。
+    #[tokio::test]
+    async fn buddy_command_previews_show_raw_text_if_standard_output_is_missing() {
+        let text = "结果".repeat(TOOL_PREVIEW_BYTES);
+        let raw = json!({"status":"completed","rawOutput":{"type":"text","text":text}});
+        let standard = json!({
+            "status":"failed", "rawOutput":raw["rawOutput"],
+            "content":[{"type":"content","content":{"type":"text","text":"standard output"}}]
+        });
+        for backend in ["codebuddy", "workbuddy"] {
+            let mut data = json!({"toolKind":"execute","output":"working directory"});
+            assert!(record_tool_content(backend, "test", &mut data, &raw).await.is_none());
+            assert_eq!(data["output"], acp::truncate(&text, TOOL_PREVIEW_BYTES));
+            let mut failed = json!({"status":"in_progress","rawOutput":{"type":"text","text":"Stderr: failed"}});
+            assert!(record_tool_content(backend, "test", &mut data, &failed).await.is_none());
+            assert_eq!(data["output"], acp::truncate(&text, TOOL_PREVIEW_BYTES));
+            failed["status"] = "failed".into();
+            assert!(record_tool_content(backend, "test", &mut data, &failed).await.is_none());
+            assert_eq!(data["output"], "Stderr: failed");
+            assert!(record_tool_content(backend, "test", &mut data, &standard).await.is_none());
+            assert_eq!(data["output"], "standard output");
+            data["toolKind"] = "other".into();
+            assert!(record_tool_content(backend, "test", &mut data, &raw).await.is_none());
+            assert_eq!(data["output"], "standard output");
+        }
     }
 
     /// 普通适配器继续通过现有工具输出和补丁预览展示结果。
