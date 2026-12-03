@@ -261,7 +261,7 @@ data class GroupDeliveryControl(val deliveryId: String, val targetBotId: String,
 @Serializable
 data class DeliveryRow(val deliveryId: String, val targetBotId: String, val status: String, val detail: String = "",
     val groupHandoff: GroupHandoff? = null, val canGuide: Boolean = false, val executor: String? = null,
-    val startedAt: Long? = null, val resultId: String? = null, val activity: List<Activity>? = null) {
+    val startedAt: Long? = null, val resultId: String? = null, val activity: List<Activity>? = null, val queueWait: String? = null) {
     /** Host 提供公开的工具类别及时间，客户端不解析工具内容。 */
     @Serializable data class Activity(val id: String, val label: String, val at: Long, val status: String)
     /** 群卡的交接只携带状态和作用域。 */
@@ -285,6 +285,8 @@ data class DeliveryRow(val deliveryId: String, val targetBotId: String, val stat
         /** 一行聚合当前目标，仅全部停止时才宣称自动接力停止。 */
         fun summary(rows: List<DeliveryRow>): String {
             val first = rows.firstOrNull() ?: return "群内派工状态待更新"
+            // 单目标折叠卡使用 Host 计算的等待对象。
+            if (rows.size == 1 && first.status == "queued" && first.queueWait != null) return first.queueWait
             if (rows.all { it.status == "cancelled" && it.detail == first.detail }) {
                 when (first.detail) {
                     "对话轮次上限" -> return "自动接力已达 3 轮，已停止继续派工"

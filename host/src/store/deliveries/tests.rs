@@ -793,3 +793,27 @@ fn direct_task_does_not_post_in_private_or_closed_groups() {
     assert!(s.post_direct_task("g", "nonce", "Run check", &task).is_err());
     assert!(s.find_by_nonce("g", "nonce").is_none());
 }
+
+/// 同一成员占用回合会更新原卡，暂停过的历史派工不再充当阻塞来源。
+#[test]
+fn queued_card_follows_the_members_occupied_assignment() {
+    let s = store();
+    s.post_group("g", &json!({"text":"first"}), &["a".into()]).unwrap();
+    s.post_group("g", &json!({"text":"second"}), &["a".into()]).unwrap();
+    let queued = s.queued_deliveries("g").unwrap();
+    let (first, second) = (&queued[0], &queued[1]);
+    let key = completion::card_key(second);
+    // 从实际写入的原卡读取等待说明，避免测试复制计算逻辑。
+    let wait = || s.entry(&key).unwrap().data["deliveryRows"][0]["queueWait"].clone();
+    assert_eq!(wait(), Value::Null);
+    s.claim_delivery(&first.id, "a").unwrap();
+    s.start_delivery(&first.id, "a").unwrap();
+    let changed = s.refresh_delivery_waits("g", &std::collections::HashMap::new()).unwrap();
+    assert_eq!(changed.len(), 1);
+    assert_eq!(wait(), json!(format!("等待 a 的派工 #{} 结束", first.room_seq)));
+    assert!(s.refresh_delivery_waits("g", &std::collections::HashMap::new()).unwrap().is_empty());
+    let started = s.delivery(&first.id).unwrap().unwrap().started_at.unwrap();
+    s.set_delivery_paused("g", &first.id, started, true).unwrap();
+    s.refresh_delivery_waits("g", &std::collections::HashMap::new()).unwrap();
+    assert_eq!(wait(), Value::Null);
+}

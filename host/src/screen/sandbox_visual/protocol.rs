@@ -1,7 +1,10 @@
 //! Computer MCP 的工具声明、有限入参和模型结果格式。
-use anyhow::{Result, ensure};
+use super::Session;
+use crate::LockExt;
+use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 
 pub(super) const START: &str = "start_visual_test";
 pub(super) const LOOK: &str = "look_visual_test";
@@ -14,12 +17,14 @@ pub(in crate::screen) fn tools() -> [Value; 4] {
     [
         tool(
             START,
-            "Start an isolated test in a registered Codync worktree or development server when your own authorized visual tools lack a required capability, or when the user requests Codync's isolated test. Supply exactly one target ID and the required checks. Report denied access on the original route.",
+            "Start an isolated test in a registered Codync worktree or development server when your own authorized visual tools lack a required capability, or when the user requests Codync's isolated test. For an authorized native macOS background test use nativeWindow, an already opened dedicated window identified by pid and windowId. Supply one target and required checks. Report denied access on the original route.",
             &["goal", "steps"],
             &json!({
                 "worktreeId":{"type":"string"}, "devServerId":{"type":"string"}, "goal":{"type":"string"},
+                "nativeWindow":{"type":"object","required":["pid","windowId"],"additionalProperties":false,
+                    "properties":{"pid":{"type":"integer","minimum":1},"windowId":{"type":"integer","minimum":1}}},
                 "steps":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"object","required":["label"],"additionalProperties":false,
-                    "properties":{"label":{"type":"string"},"imageRequired":{"type":"boolean"}}}}
+                    "properties":{"label":{"type":"string"},"imageRequired":{"type":"boolean"},"inputRequired":{"type":"boolean"}}}}
             }),
         ),
         tool(
@@ -34,10 +39,11 @@ pub(in crate::screen) fn tools() -> [Value; 4] {
         ),
         tool(
             ACT,
-            "Click or fill an exact accessible role and name from look_visual_test. Coordinate clicks and scrolling require a fresh snapshot ID and viewport coordinates.",
+            "Click or fill an exact accessible role and name from look_visual_test. Coordinate clicks and scrolling require a fresh snapshot ID. For native windows use one click or press_key per numbered step, then look on the same step and confirm with an independent observation. Missing evidence means blocked; never retry with foreground input.",
             &["sessionId", "action"],
             &json!({
-                "sessionId":session, "action":{"enum":["click","input","scroll"]}, "role":{"type":"string"},
+                "sessionId":session, "action":{"enum":["click","input","scroll","press_key","confirm"]},"step":{"type":"integer","minimum":1},
+                "key":{"type":"string"},"elementToken":{"type":"string"},"button":{"enum":["left","right"]},"observation":{"type":"string"}, "role":{"type":"string"},
                 "name":{"type":"string"}, "text":{"type":"string"}, "snapshotId":{"type":"string"},
                 "x":{"type":"number"}, "y":{"type":"number"}, "deltaY":{"type":"number"}
             }),
@@ -99,9 +105,111 @@ pub(super) fn prepare_look(args: &mut Value, steps: usize) -> Result<Option<usiz
     Ok(look.step)
 }
 
+const NATIVE_STEP_TIMEOUT: Duration = Duration::from_secs(45);
+
+pub(super) struct NativeProgress {
+    pub(super) step: usize,
+    deadline: Instant,
+    acted: bool,
+    pub(super) observed: bool,
+}
+
+impl NativeProgress {
+    /// 确认一步之后才开始计算下一步的时间，截图和审批耗时计在所属步骤。
+    pub(super) fn new(step: usize) -> Self {
+        Self { step, deadline: Instant::now() + NATIVE_STEP_TIMEOUT, acted: false, observed: false }
+    }
+
+    /// 同一个截止时间供工具入口和宿主看门狗核验。
+    pub(super) fn expired(&self) -> bool {
+        Instant::now() >= self.deadline
+    }
+
+    /// 不接受重复输入。输入前的画面不能用来证明输入之后的效果。
+    fn dispatch(&mut self) -> Result<()> {
+        ensure!(!self.acted, "Verify the previous input before attempting another step.");
+        self.acted = true;
+        self.observed = false;
+        Ok(())
+    }
+
+    /// 声明关键输入的步骤必须有一次输入和后置观察，纯读步骤只需观察。
+    fn verify(&self, input_required: bool) -> Result<()> {
+        ensure!(
+            self.observed && (!input_required || self.acted),
+            "Inspect the current step after its required input before confirming."
+        );
+        Ok(())
+    }
+}
+
+/// 只允许正在计时的步骤操作，清掉本步输入前的图片，避免旧证据冒充后置断言。
+pub(super) fn begin_native_command(run: &Session, name: &str, look_step: Option<usize>, args: &Value) -> Result<()> {
+    let mut evidence = run.evidence.locked();
+    let progress = evidence
+        .native_progress
+        .as_mut()
+        .filter(|p| p.step <= run.test.steps.len())
+        .context("All native checks have been confirmed. Finish the test.")?;
+    ensure!(!progress.expired(), "The native step timed out.");
+    let number = if name == LOOK { look_step } else { args["step"].as_u64().and_then(|n| usize::try_from(n).ok()) };
+    ensure!(number == Some(progress.step), "Use the current native check number.");
+    if name == ACT {
+        progress.dispatch()?;
+        let step = progress.step;
+        // 保留输入前图作为阻塞诊断，只有输入后新抓到的图才有资格通过。
+        evidence.delivered_steps.retain(|n| *n != step);
+    }
+    Ok(())
+}
+
+/// 一步只在本步窗口状态取证后推进，最后一步确认后仍有固定时间发布结果。
+pub(super) fn confirm_native(run: &Session, args: &Value) -> Result<Value> {
+    let mut evidence = run.evidence.locked();
+    let progress = evidence
+        .native_progress
+        .as_ref()
+        .filter(|p| p.step <= run.test.steps.len())
+        .context("All native checks have been confirmed. Finish the test.")?;
+    ensure!(!progress.expired(), "The native step timed out.");
+    let step = progress.step;
+    ensure!(args["step"] == step, "Use the current native check number.");
+    let check = &run.test.steps[step - 1];
+    progress.verify(check.input_required)?;
+    ensure!(
+        args["observation"].as_str().is_some_and(|s| !s.trim().is_empty() && s.len() <= 800),
+        "Describe the independently observed effect."
+    );
+    ensure!(
+        !check.image_required || evidence.delivered_steps.contains(&step),
+        "This step needs a screenshot available to the model. End as blocked if you cannot verify it."
+    );
+    evidence.snapshot_id = None;
+    evidence.native_progress = Some(NativeProgress::new(step + 1));
+    Ok(content(
+        &json!({"status":"confirmed","step":step,"nextStep":(step < run.test.steps.len()).then_some(step + 1)}),
+        None,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 窗口的输入回执和前置截图不能单独通过验收，缺少后置观察必须阻塞。
+    #[test]
+    fn native_input_needs_a_fresh_observation() {
+        let mut step = NativeProgress::new(1);
+        step.observed = true;
+        assert!(step.verify(true).is_err());
+        step.dispatch().unwrap();
+        assert!(step.dispatch().is_err());
+        assert!(step.verify(true).is_err());
+        step.observed = true;
+        assert!(step.verify(true).is_ok());
+        step.deadline = Instant::now();
+        assert!(step.expired());
+    }
 
     /// 截图只接受明确的真或假，并保留标准 MCP 图片格式。
     #[test]

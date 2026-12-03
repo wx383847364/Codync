@@ -245,6 +245,7 @@ public struct DeliveryRow: Codable, Hashable, Sendable {
     public var status: String
     public var detail: String
     public var canGuide: Bool? = nil
+    public var queueWait: String? = nil
     public var startedAt: Int64? = nil
     public var resultId: String? = nil
     public var activity: [Activity]? = nil
@@ -283,6 +284,8 @@ public struct DeliveryRow: Codable, Hashable, Sendable {
     /// 默认一行只聚合状态；仅全部因同一保护规则停止时，展示该停止原因。
     public static func summary(_ rows: [DeliveryRow]) -> String {
         guard let first = rows.first else { return "群内派工状态待更新" }
+        // 单目标折叠卡使用 Host 计算的等待对象。
+        if rows.count == 1, first.status == "queued", let wait = first.queueWait { return wait }
         if rows.allSatisfy({ $0.status == "cancelled" && $0.detail == first.detail }) {
             switch first.detail {
             case "对话轮次上限": return "自动接力已达 3 轮，已停止继续派工"

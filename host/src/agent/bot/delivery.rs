@@ -400,6 +400,8 @@ impl Actor {
             ensure!(self.hub.start_delivery(&active.delivery.id, &self.cfg.id)?, "delivery cancelled before prompt");
             // 活动写入使用本次 started 时间，避免暂停后的迟到更新串入重新开始的回合。
             active.delivery.started_at = self.hub.store.delivery(&active.delivery.id)?.and_then(|row| row.started_at);
+            // 领取到执行后立刻更新排队卡，空闲时的周期补查只是兜底。
+            crate::chat::group::wake(&self.hub, Some(&self.cfg.id));
         }
         Ok(())
     }

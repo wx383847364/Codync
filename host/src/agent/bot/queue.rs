@@ -138,6 +138,13 @@ impl Actor {
             Cmd::PostArtifact { data, reply, .. } => {
                 let _ = reply.send(self.post_artifact(data));
             }
+            Cmd::NativeVisualTimeout { group, scope } => {
+                if crate::mcp::receipts::current_scope(&self.hub, &self.cfg.id, group.as_deref())
+                    .is_ok_and(|now| now == scope)
+                {
+                    self.cancel_turn().await;
+                }
+            }
             Cmd::Stop => self.stop().await,
             Cmd::Permission { entry_id, option_id } => self.answer_permission(&entry_id, option_id).await,
             Cmd::Approve { title, detail, reply, .. } => self.ask_approval(&title, &detail, reply),

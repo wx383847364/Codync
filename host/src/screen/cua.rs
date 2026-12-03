@@ -69,13 +69,18 @@ pub(super) async fn tools(screen: &Screen) -> Vec<Value> {
 
 /// Runs one driver tool for `bot`: `{content, isError?}` for the agent.
 pub(super) async fn call(screen: &Screen, bot: &str, name: &str, args: Value) -> Result<Value> {
-    let body = json!({"method": "call", "name": name, "args": args, "session_id": format!("codync-{bot}"), "client_kind": "cli"});
-    let mut result = request(&screen.driver.endpoint(screen).await?, body).await?;
+    let mut result = scoped_call(screen, bot, name, args).await?;
     let mut out = json!({"content": agent_content(&mut result)});
     if result["isError"] == true {
         out["isError"] = true.into();
     }
     Ok(out)
+}
+
+/// 使用独立驱动会话返回原始结构数据，验收需要检查错误码和捕获 ID。
+pub(super) async fn scoped_call(screen: &Screen, id: &str, name: &str, args: Value) -> Result<Value> {
+    let body = json!({"method":"call","name":name,"args":args,"session_id":format!("codync-{id}"),"client_kind":"cli"});
+    request(&screen.driver.endpoint(screen).await?, body).await
 }
 
 /// The tool result as the agent reads it. Most tools put their data in `structuredContent` and

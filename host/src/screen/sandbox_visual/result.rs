@@ -1,5 +1,5 @@
 //! 计算结论、保留步骤证据，并向发起验收的聊天交付。
-use super::{Evidence, Outcome, Session, Step, StepResult, Target, content};
+use super::{Evidence, Outcome, Session, Step, StepResult, content};
 use crate::LockExt;
 use crate::chat::outbox::publish_visual;
 use crate::hub::Hub;
@@ -43,11 +43,21 @@ pub(super) async fn finish(hub: &Hub, run: &Session, mut results: Vec<StepResult
     ensure!(hub.sandbox_visual.stop(&run.bot, Some(run.id)).is_some(), "This visual test has ended.");
     run.cleanup().await;
     let evidence = std::mem::take(&mut *run.evidence.locked());
-    let outcome = verdict(&run.test.steps, &evidence, &results);
+    let mut outcome = verdict(&run.test.steps, &evidence, &results);
+    let pending = evidence.native_progress.as_ref().filter(|p| p.step <= run.test.steps.len());
+    if pending.is_some() && matches!(outcome, Outcome::Passed | Outcome::NeedsConfirmation) {
+        outcome = Outcome::Blocked;
+    }
     let status = outcome.label();
-    let title = if matches!(run.target, Target::Browser { .. }) { "Browser preview" } else { "Codync Dev" };
+    let title = run.target.title();
     let mut message = format!("{title} · {status}\n\n{}", run.test.goal);
     for result in &results {
+        if let Some(pending) = pending
+            && result.step >= pending.step
+            && result.status == Outcome::Passed
+        {
+            continue;
+        }
         let _ = write!(
             message,
             "\n\n{}. {} — {}. {}",
@@ -55,6 +65,16 @@ pub(super) async fn finish(hub: &Hub, run: &Session, mut results: Vec<StepResult
             run.test.steps[result.step - 1].label,
             result.status.label(),
             result.observation
+        );
+    }
+    if let Some(pending) = pending
+        && outcome == Outcome::Blocked
+    {
+        let _ = write!(
+            message,
+            "\n\n{}. {} — Required effect not confirmed.",
+            pending.step,
+            run.test.steps[pending.step - 1].label
         );
     }
     let screenshots = snapshots(hub, run, &evidence, title)?;
@@ -96,8 +116,36 @@ fn snapshots(hub: &Hub, run: &Session, evidence: &Evidence, title: &str) -> Resu
     })
 }
 
+/// 会话已失效后直接向原聊天发布当前步骤及证据，模型无需再调用结束工具。
+pub(super) async fn native_blocked(hub: &Hub, run: &Session, category: &str, detail: &str) {
+    run.cleanup().await;
+    let evidence = std::mem::take(&mut *run.evidence.locked());
+    let title = run.target.title();
+    let step = evidence.native_progress.as_ref().map_or(1, |p| p.step);
+    let location = run.test.steps.get(step - 1).map_or_else(
+        || "Publishing the final result".to_owned(),
+        // 正在确认的检查编号与原始清单保持一致。
+        |check| format!("{step}. {}", check.label),
+    );
+    let message = format!("{title} · blocked\n\n{}\n\n{location} — {detail}", run.test.goal);
+    let mut files = snapshots(hub, run, &evidence, title).unwrap_or_else(|error| {
+        tracing::warn!(%error, "could not save native test evidence");
+        Vec::new()
+    });
+    if let Err(error) =
+        crate::chat::outbox::publish_visual_status(hub, &run.bot, &run.scope, run.turn, &message, &mut files)
+    {
+        tracing::debug!(%error, "could not post the native test blocker");
+    }
+    record(hub, run.target.event(), "blocked", category, evidence.frames_to_model);
+}
+
 /// 宿主终止验收时，向已通知的原聊天发布结果及已留存的关键帧。
 pub(super) async fn interrupted(hub: &Hub, run: &Session, outcome: Outcome, category: &str) {
+    if run.target.is_native() && outcome == Outcome::Blocked {
+        native_blocked(hub, run, category, "The native window executor disconnected.").await;
+        return;
+    }
     run.cleanup().await;
     let evidence = std::mem::take(&mut *run.evidence.locked());
     if run.announced.load(Ordering::Acquire) {
@@ -108,7 +156,7 @@ pub(super) async fn interrupted(hub: &Hub, run: &Session, outcome: Outcome, cate
             "host_stopped" => "The host stopped the browser test.",
             _ => "The originating turn or its Computer permission ended.",
         };
-        let title = "Browser preview";
+        let title = run.target.title();
         let message = format!("{title} · {}\n\n{}\n\n{reason}", outcome.label(), run.test.goal);
         let mut files = snapshots(hub, run, &evidence, title).unwrap_or_else(|error| {
             tracing::warn!(%error, "could not save interrupted browser evidence");
@@ -143,7 +191,7 @@ mod tests {
     /// 纯断言可通过，要求看图的检查须保留证据并等待用户确认。
     #[test]
     fn verdict_requires_every_check_and_a_visual_review() {
-        let step = |image_required| Step { label: "control".into(), image_required };
+        let step = |image_required| Step { label: "control".into(), image_required, input_required: false };
         let result = StepResult { step: 1, status: Outcome::Passed, observation: "seen".into() };
         let mut evidence = Evidence::default();
         assert!(verdict(&[step(false)], &evidence, &[]) == Outcome::Blocked);

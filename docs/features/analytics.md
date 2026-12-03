@@ -180,3 +180,5 @@ Group delivery events: `group_delivery_accepted` (`kind`, `source`, target count
 Registered local tasks report `group_local_task_finished` (`outcome` and coarse `category`). Direct runs record the existing `group_delivery_accepted` event with `source: user` and `kind: host_task`.
 These never include message
 text, prompts, names, bot/delivery IDs, keys or file content.
+
+Native macOS window tests use `native_visual_test` with outcome, failure category and frame count. Window names and test content are excluded.

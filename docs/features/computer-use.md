@@ -12,6 +12,10 @@ A Bot first uses the visual tools available in its own agent when they can perfo
 
 For local web tests, a Codex Bot with **Use the computer** enabled defaults to its native Computer Use in a dedicated Chrome window when available and authorized. It verifies the requested address before interacting. The ACP session uses Chrome directly. If native background interaction is unavailable and foreground input would be required, the Bot reports the blocker. Explicit route requests and existing permissions still apply.
 
+## Background tests of native macOS windows
+
+Open a dedicated test instance with isolated test data and ask the bot to test that window in the background. The bot identifies the exact process and window, then starts a native visual test with the required checks. Each check has 45 seconds, including observation after input. A check that requires input allows one click or key press and must be confirmed from fresh window state or independent app evidence. A stale window or missed deadline ends the test as blocked and posts the step and available evidence to the original chat. The native route never requests foreground input.
+
 ## Tests in a registered macOS worktree
 
 The local operator [registers a managed worktree](../guides/dev-app.md#worktree-sandboxes) and asks a computer-enabled Bot to use the isolated Codync worktree sandbox in chat, and provides its ID. `start_visual_test`, `look_visual_test`, `act_visual_test` and `end_visual_test` use a background Codync Dev instance in that worktree. Control assertions are text. When visual review is required and the model's image delivery is unverified, the Bot's chat receives the screenshot and a **Needs confirmation** result. Stopping the Bot also stops its test.
