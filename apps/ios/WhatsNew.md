@@ -6,6 +6,14 @@ any left). tools/asc-submit.py reads the released version's section;
 a version without one gets a generic "Bug fixes and improvements" line. Delete old sections.
 -->
 
+## 2.57.3
+
+### zh-Hant
+- 在群組中查看排程中的派工正在等哪一個回合。
+
+### en-US
+- See which turn a queued group assignment is waiting for.
+
 ## 2.57.0
 
 ### zh-Hant
