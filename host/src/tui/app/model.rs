@@ -201,6 +201,13 @@ impl Entry {
     fn delivery_summary(&self) -> Option<String> {
         let rows = self.data["deliveryRows"].as_array()?;
         let Some(first) = rows.first() else { return Some("群内派工状态待更新".into()) };
+        // 单目标折叠卡使用 Host 计算的等待对象。
+        if rows.len() == 1
+            && first["status"] == "queued"
+            && let Some(wait) = first["queueWait"].as_str()
+        {
+            return Some(wait.to_owned());
+        }
         if rows.iter().all(|row| row["status"] == "cancelled" && row["detail"] == first["detail"]) {
             let reason = match first["detail"].as_str() {
                 Some("对话轮次上限") => Some("自动接力已达 3 轮，已停止继续派工"),

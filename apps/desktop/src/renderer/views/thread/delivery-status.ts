@@ -19,6 +19,8 @@ export function deliveryStatus(status: string): string {
 export function deliverySummary(rows: DeliveryRow[]): string {
   if (!rows.length) return '群内派工状态待更新'
   const first = rows[0]!
+  // 单目标派工折叠时直接显示 Host 已确认的等待对象。
+  if (rows.length === 1 && first.status === 'queued' && first.queueWait) return first.queueWait
   if (Object.hasOwn(stopped, first.detail) && rows.every((row) => row.status === 'cancelled' && row.detail === first.detail)) return stopped[first.detail]!
   const counts = new Map<string, number>()
   for (const row of rows) {

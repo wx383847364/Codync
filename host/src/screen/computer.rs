@@ -40,6 +40,25 @@ impl Screen {
         cfg!(windows) || self.enabled()
     }
 
+    /// 普通电脑工具与原生验收共用占用通知，远程端可以看见谁正在操作。
+    pub(super) fn claim_for_bot(self: &Arc<Self>, bot: &str, read_only: bool) -> Result<()> {
+        if self.claim(bot, read_only)? {
+            self.emit();
+            let screen = self.clone();
+            tokio::spawn(async move {
+                // Say when the bot stops, so phones drop the live chip.
+                loop {
+                    tokio::time::sleep(AGENT_HOLD).await;
+                    if screen.control.locked().active_agent().is_none() {
+                        screen.emit();
+                        return;
+                    }
+                }
+            });
+        }
+        Ok(())
+    }
+
     /// 登记屏幕占用；App 视觉测试执行期间阻止 Codync driver 输入。
     fn claim(&self, bot: &str, read_only: bool) -> Result<bool> {
         let mut c = self.control.locked();
@@ -115,20 +134,7 @@ pub async fn computer(hub: &Arc<Hub>, bot: &str, name: &str, group: Option<&str>
         #[cfg(target_os = "linux")]
         Backend::Helper => helper_tools::read_only(name),
     };
-    if screen.claim(bot, read_only)? {
-        screen.emit();
-        let screen = screen.clone();
-        tokio::spawn(async move {
-            // Say when the bot stops, so phones drop the live chip.
-            loop {
-                tokio::time::sleep(AGENT_HOLD).await;
-                if screen.control.locked().active_agent().is_none() {
-                    screen.emit();
-                    return;
-                }
-            }
-        });
-    }
+    screen.claim_for_bot(bot, read_only)?;
     if name == TYPE_LOGIN {
         return type_login(hub, bot, backend, args).await;
     }

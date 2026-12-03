@@ -50,6 +50,15 @@ pub(super) fn cards(c: &Connection, rows: Vec<Delivery>) -> Result<Vec<Entry>> {
 
 /// 来源事件和 attempt 共享一张卡；工具来源按执行聚合，重试保留新旧卡片。
 pub(super) fn card(c: &Connection, d: &Delivery) -> Result<Entry> {
+    card_with_waits(c, d, &std::collections::HashMap::new())
+}
+
+/// 调度器重建卡片时同时提交实时等待原因与现有活动，不产生额外行。
+pub(super) fn card_with_waits(
+    c: &Connection,
+    d: &Delivery,
+    reasons: &std::collections::HashMap<String, String>,
+) -> Result<Entry> {
     let source = d.source_entry_id.as_deref().or(d.source_execution_id.as_deref()).unwrap_or(&d.id);
     let id = card_key(d);
     // 卡片重建保留每条投递自己的步骤，重试生成的新卡片没有旧步骤。
@@ -78,7 +87,15 @@ pub(super) fn card(c: &Connection, d: &Delivery) -> Result<Entry> {
                 r.get(0)
             })
             .optional()?;
-        let detail = delivery.last_error.as_deref().unwrap_or_default();
+        // 保留原报错，独立的等待原因只在排队时展示。
+        let waiting = super::waiting::queue_wait(c, delivery, reasons.get(&delivery.id).map(String::as_str))?;
+        let sequence = (matches!(delivery.status, Status::Queued | Status::Claimed | Status::Started))
+            .then(|| format!("派工 #{}", delivery.room_seq));
+        let detail = [delivery.last_error.as_deref(), waiting.as_deref(), sequence.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
         lines.push(format!(
             "{}: {} {}",
             if delivery.is_host_task() { "Host" } else { name.as_deref().unwrap_or(&delivery.target_bot_id) },
@@ -95,7 +112,7 @@ pub(super) fn card(c: &Connection, d: &Delivery) -> Result<Entry> {
         } else {
             None
         };
-        let mut item = json!({"startedAt":delivery.started_at,"resultId":result,"deliveryId":delivery.id,"targetBotId":delivery.target_bot_id,"status":delivery.status,"detail":detail,"canGuide": delivery.status == Status::Queued && direct_user_mention(delivery, &source_data),"groupHandoff":super::handoff::projection(c,delivery)?});
+        let mut item = json!({"startedAt":delivery.started_at,"resultId":result,"deliveryId":delivery.id,"targetBotId":delivery.target_bot_id,"status":delivery.status,"detail":detail,"queueWait":waiting,"canGuide": delivery.status == Status::Queued && direct_user_mention(delivery, &source_data),"groupHandoff":super::handoff::projection(c,delivery)?});
         if delivery.is_host_task() {
             item["executor"] = json!("host");
             item["groupHandoff"] = Value::Null;

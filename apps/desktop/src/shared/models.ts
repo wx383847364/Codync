@@ -370,6 +370,7 @@ export interface DeliveryRow {
   executor?: "host"
   deliveryId: string; targetBotId: string; status: string; detail: string
   canGuide?: boolean
+  queueWait?: string | null
   startedAt?: number | null
   resultId?: string | null
   activity?: { id: string; label: string; at: number; status: string }[] | null

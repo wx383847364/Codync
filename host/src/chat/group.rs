@@ -7,7 +7,7 @@ use crate::LockExt;
 use crate::agent::bot::Cmd;
 use crate::hub::{BotStatus, Hub};
 
-use crate::store::{BotConfig, BotKind, Entry, EntryKind, Lane, Store};
+use crate::store::{BotConfig, BotKind, Entry, EntryKind, Lane, Store, deliveries::Delivery as GroupDelivery};
 use anyhow::{Result, bail};
 use futures::{StreamExt, stream::FuturesUnordered};
 use std::collections::HashMap;
@@ -175,7 +175,7 @@ async fn run(hub: &Arc<Hub>, room: &str, mut updates: watch::Receiver<()>) -> Re
     loop {
         match dispatch_next(hub, room, &active, &mut deferred) {
             Ok(Some((delivery, answer))) => {
-                active.insert(delivery.target_bot_id.clone(), delivery.batch_root_id);
+                active.insert(delivery.target_bot_id.clone(), delivery.clone());
                 let answer = tokio::time::timeout(hub.groups.member_timeout(), answer);
                 // 等待结果落库后放行同批下一位；拒绝或超时只影响调度，不能改变投递记录。
                 waiting
@@ -186,6 +186,10 @@ async fn run(hub: &Arc<Hub>, room: &str, mut updates: watch::Receiver<()>) -> Re
             Err(error) if waiting.is_empty() => return Err(error),
             // 读库暂时失败时保留在途等待位，以免重建 runner 后同批成员提前接话。
             Err(error) => tracing::warn!(%room, %error, "delivery scan failed while waiting for a member"),
+        }
+        // 只在本轮可立即派出的项目全部处理后刷新真实等待原因。
+        if let Err(error) = publish_waits(hub, room, &active) {
+            tracing::warn!(%room, %error, "could not refresh delivery waits");
         }
         if !waiting.is_empty() {
             tokio::select! {
@@ -230,19 +234,48 @@ async fn run(hub: &Arc<Hub>, room: &str, mut updates: watch::Receiver<()>) -> Re
     }
 }
 
+/// 用真实调度等待位补充同批依赖；另一个群或私聊只显示成员当前忙碌。
+fn publish_waits(hub: &Hub, room: &str, active: &HashMap<String, GroupDelivery>) -> Result<()> {
+    let mut reasons = HashMap::new();
+    for queued in hub.store.queued_deliveries(room)?.into_iter().filter(|d| !d.is_host_task()) {
+        let blocker = active
+            .get(&queued.target_bot_id)
+            .or_else(|| active.values().find(|d| d.batch_root_id == queued.batch_root_id));
+        if let Some(blocker) = blocker.filter(|d| d.id != queued.id) {
+            let who = if blocker.is_host_task() {
+                "Host".to_owned()
+            } else {
+                hub.store.bot(&blocker.target_bot_id)?.map_or_else(|| "成员".into(), |b| b.config.name)
+            };
+            reasons.insert(queued.id, format!("等待 {who} 的派工 #{} 结束", blocker.room_seq));
+        } else {
+            let runtime = hub.runtime(&queued.target_bot_id);
+            if matches!(runtime.status, BotStatus::Working | BotStatus::NeedsInput) {
+                let reason = match runtime.lane.as_ref().map(|lane| lane.chat.as_str()) {
+                    Some(chat) if chat == queued.target_bot_id => "等待该成员结束当前私聊回合",
+                    Some(chat) if chat != room => "等待该成员结束另一群的回合",
+                    _ => "等待该成员结束当前回合",
+                };
+                reasons.insert(queued.id, reason.to_owned());
+            }
+        }
+    }
+    hub.transcript_update(|| Ok(((), hub.store.refresh_delivery_waits(room, &reasons)?)))
+}
+
 /// 找到最早可执行的投递并通知目标 actor；在途成员与同批后继继续等待。
 fn dispatch_next(
     hub: &Arc<Hub>,
     room: &str,
-    active: &HashMap<String, Option<String>>,
+    active: &HashMap<String, GroupDelivery>,
     deferred: &mut std::collections::HashSet<String>,
-) -> Result<Option<(crate::store::deliveries::Delivery, oneshot::Receiver<bool>)>> {
+) -> Result<Option<(GroupDelivery, oneshot::Receiver<bool>)>> {
     loop {
         // 同一成员在旧批次排队等别人回复时，仍可接新消息。
         let next = hub.store.queued_deliveries(room)?.into_iter().find(|delivery| {
             if deferred.contains(&delivery.id)
                 || active.contains_key(&delivery.target_bot_id)
-                || active.values().any(|batch| batch == &delivery.batch_root_id)
+                || active.values().any(|active| active.batch_root_id == delivery.batch_root_id)
             {
                 return false;
             }

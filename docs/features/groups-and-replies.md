@@ -4,6 +4,9 @@ Both features live in the host. Every client (iPhone, Android, desktop, terminal
 methods and renders the same data: none of them routes messages, parses mentions or builds
 quotes itself.
 
+
+Queued delivery cards show the member's current assignment number when that assignment is holding the member in this group. When a batch is waiting on another member, the card names the active assignment in that batch. Work in another group is shown as a busy member without exposing the other group's task. Single-target cards show the wait in the collapsed row. Expand a multi-target card for each member's status.
+
 ## Words
 
 - **Chat**: a bot's (or group's) one endless conversation.

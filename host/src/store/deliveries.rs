@@ -9,6 +9,7 @@ pub(crate) mod member_session;
 pub use completion::Guidance;
 mod pause;
 pub(super) mod review;
+mod waiting;
 pub(crate) use pause::DeliveryControl;
 pub(crate) use review::{PRODUCE, REVIEW};
 #[cfg(test)]

@@ -2,6 +2,8 @@
 #[cfg(target_os = "macos")]
 mod driver;
 mod execution;
+#[cfg(target_os = "macos")]
+mod native;
 mod protocol;
 mod result;
 #[cfg(target_os = "macos")]
@@ -9,7 +11,7 @@ pub(crate) mod target;
 
 use execution::{Executor, Target};
 pub(super) use protocol::tools;
-use protocol::{ACT, END, LOOK, START, content, prepare_look};
+use protocol::{ACT, END, LOOK, NativeProgress, START, content, prepare_look};
 
 use crate::LockExt;
 use crate::hub::Hub;
@@ -39,8 +41,16 @@ pub(super) fn handles(name: &str) -> bool {
 struct Begin {
     worktree_id: Option<String>,
     dev_server_id: Option<String>,
+    native_window: Option<NativeWindow>,
     goal: String,
     steps: Vec<Step>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct NativeWindow {
+    pid: u32,
+    window_id: u32,
 }
 
 #[derive(Deserialize)]
@@ -49,6 +59,8 @@ struct Step {
     label: String,
     #[serde(default)]
     image_required: bool,
+    #[serde(default)]
+    input_required: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -90,6 +102,7 @@ struct Evidence {
     delivered_steps: Vec<usize>,
     frames_to_model: usize,
     snapshot_id: Option<String>,
+    native_progress: Option<NativeProgress>,
 }
 
 struct Session {
@@ -103,6 +116,7 @@ struct Session {
     turn: i64,
     announced: AtomicBool,
     driver: AsyncMutex<Option<Executor>>,
+    native_operation: AsyncMutex<()>,
     stop: watch::Sender<bool>,
     evidence: Mutex<Evidence>,
 }
@@ -124,6 +138,15 @@ impl Session {
         Ok(())
     }
 
+    /// 步骤超时和会话撤销分别校验，避免证据锁内再次加锁。
+    fn check_native_deadline(&self) -> Result<()> {
+        ensure!(
+            !self.evidence.locked().native_progress.as_ref().is_some_and(NativeProgress::expired),
+            "The native step timed out."
+        );
+        Ok(())
+    }
+
     /// 串行操作隔离执行器，等待回复期间也响应取消。
     async fn request(&self, hub: &Hub, command: Option<&Value>) -> Result<Value> {
         let mut stopped = self.stop.subscribe();
@@ -131,8 +154,9 @@ impl Session {
         self.check(hub)?;
         // 持有执行器而不是借用。调用中断时自动关闭 stdin，半条响应不能串到下一个操作。
         let mut driver = lock.take().context("The sandbox executor is not running.")?;
-        let time = if command.is_some() { REQUEST_TIMEOUT } else { Duration::from_secs(50) };
-        let exchange = driver.request(hub, command);
+        self.check_native_deadline()?;
+        let time = if command.is_some() || self.target.is_native() { REQUEST_TIMEOUT } else { Duration::from_secs(50) };
+        let exchange = driver.request(hub, self, command);
         let result = tokio::select! {
             biased;
             _ = stopped.changed() => bail!("This visual test has ended."),
@@ -236,11 +260,19 @@ pub(super) async fn call(hub: &Arc<Hub>, bot: &str, group: Option<&str>, name: &
     let run = hub.sandbox_visual.find(bot, &args)?;
     ensure!(run.scope == scope && run.group.as_deref() == group, "This visual test belongs to another turn.");
     run.check(hub)?;
+    // 原生动作、前后快照和确认必须按同一顺序完成；驱动锁只覆盖一次往返。
+    let _serial = if run.target.is_native() { Some(run.native_operation.lock().await) } else { None };
+    run.check(hub)?;
     if name == END {
         let results = serde_json::from_value(args["results"].take())?;
         return finish(hub, &run, results).await;
     }
-    let step = if name == LOOK {
+    let native_step = run.target.is_native();
+    let confirming = native_step && name == ACT && args["action"] == "confirm";
+    let step = if confirming {
+        args["op"] = "check".into();
+        None
+    } else if name == LOOK {
         prepare_look(&mut args, run.test.steps.len())?
     } else {
         // 即使新回合借用同一手工页面，也必须先取得属于当前验收的快照。
@@ -252,11 +284,18 @@ pub(super) async fn call(hub: &Arc<Hub>, bot: &str, group: Option<&str>, name: &
         args["op"] = "act".into();
         None
     };
+    if native_step && !confirming {
+        protocol::begin_native_command(&run, name, step, &args)?;
+    }
     let mut result = match run.request(hub, Some(&args)).await {
         Ok(result) => result,
         Err(error) => {
             if hub.sandbox_visual.stop(bot, Some(run.id)).is_some() {
-                interrupted(hub, &run, Outcome::Blocked, "executor").await;
+                if native_step {
+                    result::native_blocked(hub, &run, "window_or_input", &format!("{error:#}")).await;
+                } else {
+                    interrupted(hub, &run, Outcome::Blocked, "executor").await;
+                }
             }
             return Ok(content(&json!({"status":"blocked","detail":format!("{error:#}")}), None));
         }
@@ -264,26 +303,36 @@ pub(super) async fn call(hub: &Arc<Hub>, bot: &str, group: Option<&str>, name: &
     if let Some(error) = result["error"].as_str() {
         bail!("{error}");
     }
+    if confirming {
+        return protocol::confirm_native(&run, &args);
+    }
     if name != LOOK {
         return Ok(content(&result, None));
     }
     let image = result.as_object_mut().and_then(|object| object.remove("image"));
+    let image = image.as_ref().and_then(Value::as_str);
     let mut evidence = run.evidence.locked();
     run.check(hub)?;
+    if let Some(image) = image {
+        let bytes = STANDARD.decode(image)?;
+        ensure!(bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.len() <= 4 * 1024 * 1024, "Invalid visual evidence.");
+        let key = step.unwrap_or_default();
+        let saved =
+            evidence.images.iter().filter(|&(number, _)| *number != key).map(|(_, image)| image.len()).sum::<usize>();
+        ensure!(saved + bytes.len() <= 16 * 1024 * 1024, "The visual test evidence exceeds its 16 MiB total limit.");
+        evidence.images.insert(key, bytes);
+    }
+    // 只有完整有效的状态或图片可以让原生验收推进。
     evidence.snapshot_id = result["snapshotId"].as_str().map(str::to_owned);
+    if let Some(progress) = &mut evidence.native_progress {
+        progress.observed = true;
+    }
     if let Some(step) = step
         && !evidence.observed_steps.contains(&step)
     {
         evidence.observed_steps.push(step);
     }
-    let Some(image) = image.as_ref().and_then(Value::as_str) else { return Ok(content(&result, None)) };
-    let bytes = STANDARD.decode(image)?;
-    ensure!(bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.len() <= 4 * 1024 * 1024, "Invalid visual evidence.");
-    let key = step.unwrap_or_default();
-    let saved =
-        evidence.images.iter().filter(|&(number, _)| *number != key).map(|(_, image)| image.len()).sum::<usize>();
-    ensure!(saved + bytes.len() <= 16 * 1024 * 1024, "The visual test evidence exceeds its 16 MiB total limit.");
-    evidence.images.insert(key, bytes);
+    let Some(image) = image else { return Ok(content(&result, None)) };
     let can_deliver = hub.runtime(bot).visual_model_images;
     if can_deliver {
         evidence.frames_to_model += 1;
@@ -311,6 +360,7 @@ async fn start(hub: &Arc<Hub>, bot: &str, group: Option<&str>, scope: Scope, tes
         Err(error) => return Ok(content(&json!({"status":"blocked","detail":format!("{error:#}")}), None)),
     };
     let turn = hub.store.max_turn(scope.room.as_deref().unwrap_or(bot));
+    let native = target.is_native();
     let run = Arc::new(Session {
         id: Uuid::new_v4(),
         bot: bot.to_owned(),
@@ -322,8 +372,12 @@ async fn start(hub: &Arc<Hub>, bot: &str, group: Option<&str>, scope: Scope, tes
         turn,
         announced: AtomicBool::new(false),
         driver: AsyncMutex::new(None),
+        native_operation: AsyncMutex::new(()),
         stop: watch::channel(false).0,
-        evidence: Mutex::default(),
+        evidence: Mutex::new(Evidence {
+            native_progress: native.then(|| NativeProgress::new(1)),
+            ..Evidence::default()
+        }),
     });
     // 先占有会话再启动进程；并发请求无法触发额外的应用实例。
     let mut driver = run.driver.lock().await;
@@ -362,9 +416,19 @@ async fn start(hub: &Arc<Hub>, bot: &str, group: Option<&str>, scope: Scope, tes
         ));
     }
     if hub.sandbox_visual.stop(bot, Some(run.id)).is_some() {
-        run.cleanup().await;
+        if native {
+            let detail = ready
+                .as_ref()
+                .err()
+                .map_or_else(|| "The native window was unavailable.".into(), |error| format!("{error:#}"));
+            result::native_blocked(hub, &run, "window_unavailable", &detail).await;
+        } else {
+            run.cleanup().await;
+        }
     }
-    record(hub, run.target.event(), "blocked", "executor", 0);
+    if !native {
+        record(hub, run.target.event(), "blocked", "executor", 0);
+    }
     Ok(content(
         &json!({"status":"blocked","detail": match ready {
             Ok(response) => response["error"].as_str().unwrap_or("The sandbox executor did not acknowledge startup.").to_owned(),
@@ -392,6 +456,29 @@ fn watch_session(hub: &Arc<Hub>, run: &Arc<Session>) {
                 return;
             };
             let live = run.check(&hub).is_ok();
+            let native_timeout = run.evidence.locked().native_progress.as_ref().is_some_and(NativeProgress::expired);
+            if native_timeout || (run.target.is_native() && Instant::now() >= run.deadline) {
+                if hub.sandbox_visual.stop(&run.bot, Some(run.id)).is_some() {
+                    result::native_blocked(
+                        &hub,
+                        &run,
+                        "step_timeout",
+                        "No verified result before the native step deadline.",
+                    )
+                    .await;
+                    // actor 再校验发起代次，迟到的超时不能取消之后的群派工。
+                    if let Err(error) = hub.send_cmd(
+                        &run.bot,
+                        crate::agent::bot::Cmd::NativeVisualTimeout {
+                            group: run.group.clone(),
+                            scope: run.scope.clone(),
+                        },
+                    ) {
+                        tracing::debug!(%error, "native test turn already ended");
+                    }
+                }
+                return;
+            }
             let exited = run.driver.try_lock().is_ok_and(|mut driver| {
                 // 握手或命令正在读取时由请求超时负责撤销。
                 driver.as_mut().is_none_or(|driver| driver.exited(&hub))

@@ -11,6 +11,10 @@ A bot first uses its own authorized browser or computer-use tools when they can 
 
 For local web tests, Codex bots with **Use the computer** enabled default to their native Computer Use in a separate Chrome test window when available. They check the target address and report when the test would require foreground input.
 
+## Test a native Mac app in the background
+
+Open a separate test instance with its own test data. Ask a bot with **Use the computer** enabled to test that window in the background and describe the expected effects. Each check has 45 seconds. For an input check, the bot verifies what changed in the same window or in app evidence. If the window closes or the effect cannot be confirmed in time, the chat shows which check was blocked.
+
 ## Test a Codync worktree in the background
 
 On macOS, register a trusted managed checkout on the Host with `codync-host visual-target register <worktree>`. Ask a Bot with **Use the computer** on to use the Codync worktree sandbox, and include the printed ID and expected checks. The Bot opens a separate Codync Dev sandbox and posts the outcome and any saved screenshot in your chat. **Needs confirmation** means the screenshot needs your review. To end the test, stop the Bot's turn.

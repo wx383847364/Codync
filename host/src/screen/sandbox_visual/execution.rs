@@ -1,7 +1,7 @@
 //! 选择受宿主授权的执行目标并持有它的生命周期。
 use super::{Begin, Session};
 #[cfg(target_os = "macos")]
-use super::{driver::Driver, target};
+use super::{driver::Driver, native, target};
 use crate::hub::Hub;
 use crate::screen::browser_preview::BrowserLease;
 use anyhow::{Result, bail};
@@ -13,6 +13,8 @@ pub(super) enum Target {
         id: String,
         root: String,
     },
+    #[cfg(target_os = "macos")]
+    Native(super::NativeWindow),
     Browser {
         server: String,
     },
@@ -21,8 +23,8 @@ pub(super) enum Target {
 impl Target {
     /// 只接受一个目标，并在当前宿主登记里解析。
     pub(super) fn resolve(hub: &Hub, test: &Begin) -> Result<Self> {
-        match (&test.worktree_id, &test.dev_server_id) {
-            (Some(id), None) => {
+        match (&test.worktree_id, &test.dev_server_id, test.native_window) {
+            (Some(id), None, None) => {
                 #[cfg(target_os = "macos")]
                 return Ok(Self::Worktree { id: id.clone(), root: target::registered(&hub.store, id)? });
                 #[cfg(not(target_os = "macos"))]
@@ -31,8 +33,23 @@ impl Target {
                     bail!("Source worktree testing currently needs macOS.");
                 }
             }
-            (None, Some(server)) => Ok(Self::Browser { server: server.clone() }),
-            _ => bail!("Specify exactly one worktreeId or devServerId."),
+            (None, Some(server), None) => Ok(Self::Browser { server: server.clone() }),
+            (None, None, Some(window)) if window.pid > 0 && window.window_id > 0 => {
+                #[cfg(target_os = "macos")]
+                return Ok(Self::Native(window));
+                #[cfg(not(target_os = "macos"))]
+                bail!("Native background window testing requires macOS.");
+            }
+            _ => bail!("Specify exactly one worktreeId, devServerId, or nativeWindow."),
+        }
+    }
+
+    /// 只有原生模式强制每步先取证再继续。
+    pub(super) fn is_native(&self) -> bool {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::Native(_) => true,
+            _ => false,
         }
     }
 
@@ -41,11 +58,24 @@ impl Target {
         match self {
             #[cfg(target_os = "macos")]
             Self::Worktree { id, root } => Ok(Executor::Sandbox(Driver::spawn(std::path::Path::new(root), id)?)),
+            #[cfg(target_os = "macos")]
+            Self::Native(window) => Ok(Executor::Native(native::Window::new(*window, run))),
             Self::Browser { server } => {
                 let chat = run.scope.room.as_deref().unwrap_or(&run.bot);
                 let lease = hub.browser_previews.open(hub, chat, &run.bot, server, Some(run.id)).await?;
                 Ok(Executor::Browser(lease))
             }
+        }
+    }
+
+    /// 同一目标名称用于工作中断、终态和附件名。
+    pub(super) fn title(&self) -> &'static str {
+        if self.is_native() {
+            "Native window test"
+        } else if matches!(self, Self::Browser { .. }) {
+            "Browser preview"
+        } else {
+            "Codync Dev"
         }
     }
 
@@ -55,6 +85,8 @@ impl Target {
             #[cfg(target_os = "macos")]
             Self::Worktree { .. } => crate::analytics::Event::SandboxVisualTest,
             Self::Browser { .. } => crate::analytics::Event::BrowserVisualTest,
+            #[cfg(target_os = "macos")]
+            Self::Native(_) => crate::analytics::Event::NativeVisualTest,
         }
     }
 }
@@ -63,11 +95,15 @@ pub(super) enum Executor {
     #[cfg(target_os = "macos")]
     Sandbox(Driver),
     Browser(BrowserLease),
+    #[cfg(target_os = "macos")]
+    Native(native::Window),
 }
 
 impl Executor {
     /// 只允许当前租约的页面接收已校验命令。
-    pub(super) async fn request(&mut self, hub: &Hub, command: Option<&Value>) -> Result<Value> {
+    pub(super) async fn request(&mut self, hub: &Hub, run: &Session, command: Option<&Value>) -> Result<Value> {
+        #[cfg(not(target_os = "macos"))]
+        let _ = run;
         match self {
             #[cfg(target_os = "macos")]
             Self::Sandbox(driver) => {
@@ -77,6 +113,8 @@ impl Executor {
                     driver.receive().await
                 }
             }
+            #[cfg(target_os = "macos")]
+            Self::Native(window) => window.request(hub, run, command).await,
             Self::Browser(lease) => {
                 lease.check(hub)?;
                 if let Some(command) = command { lease.request(command).await } else { Ok(json!({"ready":true})) }
@@ -90,6 +128,9 @@ impl Executor {
             #[cfg(target_os = "macos")]
             Self::Sandbox(driver) => driver.stop().await,
             Self::Browser(lease) => drop(lease),
+            // 仅放弃测试租约，已打开的原生窗口归操作者所有。
+            #[cfg(target_os = "macos")]
+            Self::Native(_) => {}
         }
     }
 
@@ -99,6 +140,8 @@ impl Executor {
             #[cfg(target_os = "macos")]
             Self::Sandbox(driver) => driver.exited(),
             Self::Browser(lease) => lease.check(hub).is_err(),
+            #[cfg(target_os = "macos")]
+            Self::Native(_) => !hub.screen.computer_use(),
         }
     }
 }

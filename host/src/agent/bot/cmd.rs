@@ -83,6 +83,11 @@ pub enum Cmd {
         chat: String,
         delivery_ids: Vec<String>,
     },
+    /// 只中断原生验收所属回合；不能影响之后调度给同一成员的派工。
+    NativeVisualTimeout {
+        group: Option<String>,
+        scope: crate::mcp::receipts::Scope,
+    },
     Stop,
     Permission {
         entry_id: String,
